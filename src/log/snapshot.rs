@@ -8,8 +8,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::log::persist::PersistError;
-use crate::log::store::FORMAT_VERSION;
 use crate::{Node, NodeId, Op, Snapshot, Version};
+
+pub(crate) const SNAPSHOT_FORMAT_VERSION: u64 = 1;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound(
@@ -38,7 +39,7 @@ where
     W: io::Write,
 {
     let file = SnapshotFile::<N> {
-        format: FORMAT_VERSION,
+        format: SNAPSHOT_FORMAT_VERSION,
         version: snapshot.version(),
         nodes: snapshot
             .nodes()
@@ -60,6 +61,11 @@ where
 /// Loads a snapshot written by [`save_snapshot`], revalidating the DAG
 /// (references, cycles) and recomputing every aggregate.
 ///
+/// The stored version is trusted as an opaque optimistic-concurrency
+/// token, not revalidated against the replayed ops: a file claiming
+/// `u64::MAX` loads fine but makes the next commit panic on version
+/// overflow.
+///
 /// # Errors
 ///
 /// `Serde` for unreadable input, `UnsupportedFormat` for an unknown
@@ -71,7 +77,7 @@ where
     R: io::Read,
 {
     let file: SnapshotFile<N> = serde_json::from_reader(reader)?;
-    if file.format != FORMAT_VERSION {
+    if file.format != SNAPSHOT_FORMAT_VERSION {
         return Err(PersistError::UnsupportedFormat { found: file.format });
     }
     let mut ops: Vec<Op<N>> = Vec::with_capacity(file.nodes.len() + file.edges.len());

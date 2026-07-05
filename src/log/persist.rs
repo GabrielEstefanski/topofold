@@ -5,7 +5,7 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::log::store::{Header, LogStore, FORMAT_VERSION};
+use crate::log::store::{Header, LogStore, LOG_FORMAT_VERSION};
 use crate::sync::{Arc, Mutex};
 use crate::{Command, CommitError, Dag, Node, Receipt, Snapshot};
 
@@ -107,6 +107,10 @@ pub struct ReplayReport {
 /// `N` and `N::Edge` must survive a JSON round-trip: non-finite floats do
 /// not (`serde_json` writes them as `null`, which fails to deserialize),
 /// and a command carrying one is acknowledged but poisons replay.
+///
+/// A panic inside a commit poisons the handle's mutexes; later commits
+/// panic too, while [`PersistedDag::snapshot`] keeps serving the last
+/// good state.
 pub struct PersistedDag<N: Node, S: LogStore> {
     dag: Dag<N>,
     store: Mutex<S>,
@@ -176,7 +180,7 @@ where
                     let text = &bytes[pos..end];
                     if line_idx == 0 {
                         match serde_json::from_slice::<Header>(text) {
-                            Ok(h) if h.topofold_log == FORMAT_VERSION => {}
+                            Ok(h) if h.topofold_log == LOG_FORMAT_VERSION => {}
                             Ok(h) => {
                                 return Err(PersistError::UnsupportedFormat {
                                     found: h.topofold_log,
@@ -246,7 +250,7 @@ where
 
 fn append_header<S: LogStore>(store: &mut S) -> Result<(), PersistError> {
     let mut line = serde_json::to_vec(&Header {
-        topofold_log: FORMAT_VERSION,
+        topofold_log: LOG_FORMAT_VERSION,
     })?;
     line.push(b'\n');
     store.append(&line)?;
@@ -335,6 +339,16 @@ mod tests {
     fn terminated_garbage_is_corrupt_not_torn() {
         let cmd = "{\"id\":1,\"expected_version\":0,\"ops\":[]}\n";
         let log = format!("{HEADER}{cmd}not json\n");
+        assert!(matches!(
+            open(log.as_bytes()),
+            Err(PersistError::Corrupt { line: 2 })
+        ));
+    }
+
+    #[test]
+    fn empty_terminated_line_is_corrupt_not_skipped() {
+        let cmd = "{\"id\":1,\"expected_version\":0,\"ops\":[]}\n";
+        let log = format!("{HEADER}{cmd}\n{cmd}");
         assert!(matches!(
             open(log.as_bytes()),
             Err(PersistError::Corrupt { line: 2 })
@@ -433,6 +447,7 @@ mod tests {
         assert_eq!((r2.version, r2.recomputed), (r1.version, r1.recomputed));
         let mut store = pd.into_store();
         let bytes = store.read_all().unwrap();
+        assert_eq!(bytes.iter().filter(|&&b| b == b'\n').count(), 3); // header + 2 identical lines
         let (pd2, report) = PersistedDag::<P, _>::open(MemLog::from_bytes(bytes)).unwrap();
         assert_eq!(report.applied, 1); // second line deduplicated on replay too
         assert_eq!(report.rejections.len(), 0);

@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub(crate) const FORMAT_VERSION: u64 = 1;
+pub(crate) const LOG_FORMAT_VERSION: u64 = 1;
 
 /// First line of every log. Unknown extra fields are accepted so later
 /// versions can add them without breaking this reader.
