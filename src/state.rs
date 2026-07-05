@@ -16,7 +16,6 @@ pub struct Snapshot<N: Node> {
 }
 
 impl<N: Node> Snapshot<N> {
-    #[allow(dead_code)]
     pub(crate) fn empty() -> Self {
         Snapshot {
             version: Version(0),
@@ -30,7 +29,6 @@ impl<N: Node> Snapshot<N> {
     /// Applies `ops` in order and returns the next snapshot plus the
     /// number of fold calls. `self` is never modified; any error leaves
     /// no observable effect.
-    #[allow(dead_code)]
     pub(crate) fn apply(&self, ops: Vec<Op<N>>) -> Result<(Self, usize), CommitError> {
         let mut w = Working {
             nodes: self.nodes.clone(),
@@ -150,7 +148,6 @@ struct Working<N: Node> {
 }
 
 impl<N: Node> Working<N> {
-    #[allow(dead_code)]
     fn apply_op(&mut self, op: Op<N>) -> Result<(), CommitError> {
         match op {
             Op::AddNode { id, payload } => {
@@ -214,7 +211,6 @@ impl<N: Node> Working<N> {
         Ok(())
     }
 
-    #[allow(dead_code)]
     fn reaches(&self, from: NodeId, target: NodeId) -> bool {
         let mut seen = BTreeSet::new();
         let mut stack = vec![from];

@@ -9,12 +9,15 @@
 #![forbid(unsafe_code)]
 
 mod command;
+mod dag;
 mod error;
 mod id;
 mod node;
 mod state;
+mod sync;
 
 pub use command::{Command, Op, Receipt};
+pub use dag::Dag;
 pub use error::CommitError;
 pub use id::{CommandId, NodeId, Version};
 pub use node::Node;
