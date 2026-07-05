@@ -9,20 +9,41 @@ use crate::{CommandId, Node, NodeId, Version};
 #[derive(Clone)]
 pub enum Op<N: Node> {
     /// Inserts a new node. The id is client-supplied.
-    AddNode { id: NodeId, payload: N },
+    AddNode {
+        /// The new node's id.
+        id: NodeId,
+        /// The new node's payload.
+        payload: N,
+    },
     /// Removes a node. Fails with `NodeHasEdges` unless all incident
     /// edges were removed first, possibly earlier in the same command.
-    RemoveNode { id: NodeId },
+    RemoveNode {
+        /// The node to remove.
+        id: NodeId,
+    },
     /// Connects `parent -> child`. Fails if it would create a cycle.
     AddEdge {
+        /// The edge's source node.
         parent: NodeId,
+        /// The edge's target node.
         child: NodeId,
+        /// The edge's payload.
         edge: N::Edge,
     },
     /// Disconnects `parent -> child`.
-    RemoveEdge { parent: NodeId, child: NodeId },
+    RemoveEdge {
+        /// The edge's source node.
+        parent: NodeId,
+        /// The edge's target node.
+        child: NodeId,
+    },
     /// Replaces a node's payload and marks the node dirty.
-    UpdatePayload { id: NodeId, payload: N },
+    UpdatePayload {
+        /// The node whose payload is replaced.
+        id: NodeId,
+        /// The replacement payload.
+        payload: N,
+    },
 }
 
 impl<N: Node> fmt::Debug for Op<N>
@@ -69,8 +90,11 @@ where
 /// always denotes the same semantic command.
 #[derive(Clone)]
 pub struct Command<N: Node> {
+    /// Idempotency key; see the struct docs.
     pub id: CommandId,
+    /// Version this command was built against.
     pub expected_version: Version,
+    /// Mutations applied in order.
     pub ops: Vec<Op<N>>,
 }
 

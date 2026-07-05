@@ -9,9 +9,10 @@ use crate::{Command, CommandId, CommitError, Node, Receipt, Snapshot, Version};
 ///
 /// Cloning is cheap and every clone addresses the same DAG. Readers take
 /// immutable snapshots and never block behind commits; writers serialize.
-/// A panic while a lock is held (e.g. inside a user [`Node::fold`] called
-/// during [`Dag::commit`]) poisons the handle; subsequent calls panic too
-/// (fail-stop by design).
+/// A panic while the writer lock is held (e.g. inside a user [`Node::fold`]
+/// called during [`Dag::commit`]) poisons that lock, so subsequent commits
+/// panic too (fail-stop by design); [`Dag::snapshot`] reads a separate lock
+/// and keeps serving the last published snapshot regardless.
 #[derive(Clone)]
 pub struct Dag<N: Node> {
     inner: Arc<Inner<N>>,

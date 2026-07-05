@@ -17,13 +17,28 @@ pub enum CommitError {
     /// A referenced node does not exist.
     UnknownNode(NodeId),
     /// `AddEdge` between already-connected nodes.
-    DuplicateEdge { parent: NodeId, child: NodeId },
+    DuplicateEdge {
+        /// The edge's source node.
+        parent: NodeId,
+        /// The edge's target node.
+        child: NodeId,
+    },
     /// `RemoveEdge` on an edge that does not exist.
-    UnknownEdge { parent: NodeId, child: NodeId },
+    UnknownEdge {
+        /// The edge's source node.
+        parent: NodeId,
+        /// The edge's target node.
+        child: NodeId,
+    },
     /// `RemoveNode` on a node that still has incident edges.
     NodeHasEdges(NodeId),
     /// `AddEdge` would create a cycle (self-loops included).
-    CycleDetected { parent: NodeId, child: NodeId },
+    CycleDetected {
+        /// The edge's source node.
+        parent: NodeId,
+        /// The edge's target node.
+        child: NodeId,
+    },
 }
 
 impl fmt::Display for CommitError {

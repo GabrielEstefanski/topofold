@@ -7,6 +7,7 @@
 //! property; see the repository README for the proof table.
 
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 mod command;
 mod dag;
