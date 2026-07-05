@@ -83,6 +83,10 @@ impl FileLog {
     /// denies `set_len` on append-mode handles, and the single-writer
     /// contract makes the two equivalent.
     ///
+    /// On non-Unix platforms the durability of the file's directory entry
+    /// (i.e. that the file survives a crash right after first creation)
+    /// is left to the OS.
+    ///
     /// # Errors
     ///
     /// Any `std::io::Error` from opening the file.
@@ -92,7 +96,16 @@ impl FileLog {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path)?;
+            .open(path.as_ref())?;
+        #[cfg(unix)]
+        if let Some(parent) = path.as_ref().parent() {
+            let dir = if parent.as_os_str().is_empty() {
+                std::path::Path::new(".")
+            } else {
+                parent
+            };
+            File::open(dir)?.sync_all()?;
+        }
         Ok(FileLog { file })
     }
 }
