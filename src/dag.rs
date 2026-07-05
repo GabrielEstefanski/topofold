@@ -9,6 +9,9 @@ use crate::{Command, CommandId, CommitError, Node, Receipt, Snapshot, Version};
 ///
 /// Cloning is cheap and every clone addresses the same DAG. Readers take
 /// immutable snapshots and never block behind commits; writers serialize.
+/// A panic while a lock is held (e.g. inside a user [`Node::fold`] called
+/// during [`Dag::commit`]) poisons the handle; subsequent calls panic too
+/// (fail-stop by design).
 #[derive(Clone)]
 pub struct Dag<N: Node> {
     inner: Arc<Inner<N>>,
@@ -78,6 +81,9 @@ impl<N: Node> Dag<N> {
             recomputed,
             deduplicated: false,
         };
+        // Pointer swap happens before the log append below; a panic between
+        // the two is fail-stop via lock poisoning, so no torn state (a
+        // published snapshot with no matching log entry) is ever observable.
         *self.inner.current.write().unwrap() = Arc::new(next);
         log.applied.insert(id, receipt.clone());
         Ok(receipt)

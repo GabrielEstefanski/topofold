@@ -99,6 +99,9 @@ impl<N: Node> Snapshot<N> {
 
     /// Topological order: every node appears after all of its parents,
     /// ties broken by ascending id.
+    ///
+    /// The order is materialized eagerly (O(n) upfront), not computed
+    /// lazily as the iterator is consumed.
     pub fn topo_iter(&self) -> impl Iterator<Item = NodeId> {
         let mut indegree: BTreeMap<NodeId, usize> = self
             .nodes
@@ -126,6 +129,9 @@ impl<N: Node> Snapshot<N> {
 
     /// Nodes reachable from `root` via child edges, ascending by id.
     /// Excludes `root`; empty for unknown nodes.
+    ///
+    /// The result set is materialized eagerly (O(n) upfront), not computed
+    /// lazily as the iterator is consumed.
     pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> {
         let mut seen = BTreeSet::new();
         if self.nodes.contains_key(&root) {
