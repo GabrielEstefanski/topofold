@@ -80,3 +80,31 @@ fn receipt_round_trips_through_json() {
     let json = serde_json::to_string(&r).unwrap();
     assert_eq!(serde_json::from_str::<Receipt>(&json).unwrap(), r);
 }
+
+use proptest::prelude::*;
+
+proptest! {
+    /// A command stream survives JSON round-tripping: driving the
+    /// originals and driving the reparsed copies produce equal states.
+    #[test]
+    fn commands_survive_json_round_trip(
+        cmds in proptest::collection::vec(
+            proptest::collection::vec(arb_seed(), 1..5), 1..25)
+    ) {
+        let original = Dag::<Part>::new();
+        let reparsed = Dag::<Part>::new();
+        for (i, seeds) in cmds.iter().enumerate() {
+            let v = original.snapshot().version();
+            let cmd = Command {
+                id: CommandId(i as u128),
+                expected_version: v,
+                ops: to_ops(seeds),
+            };
+            let json = serde_json::to_string(&cmd).unwrap();
+            let back: Command<Part> = serde_json::from_str(&json).unwrap();
+            let _ = original.commit(cmd);
+            let _ = reparsed.commit(back);
+        }
+        assert_same_state(&original.snapshot(), &reparsed.snapshot());
+    }
+}
