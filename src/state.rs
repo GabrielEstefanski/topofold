@@ -1,0 +1,250 @@
+//! Immutable snapshots and the working state used to build the next one.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{CommitError, Node, NodeId, Op, Version};
+
+/// An immutable view of the DAG at one version.
+///
+/// A held snapshot never changes; commits publish new snapshots instead.
+#[allow(dead_code)]
+pub struct Snapshot<N: Node> {
+    version: Version,
+    nodes: BTreeMap<NodeId, N>,
+    children: BTreeMap<NodeId, BTreeMap<NodeId, N::Edge>>,
+    parents: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    aggs: BTreeMap<NodeId, N::Agg>,
+}
+
+impl<N: Node> Snapshot<N> {
+    #[allow(dead_code)]
+    pub(crate) fn empty() -> Self {
+        Snapshot {
+            version: Version(0),
+            nodes: BTreeMap::new(),
+            children: BTreeMap::new(),
+            parents: BTreeMap::new(),
+            aggs: BTreeMap::new(),
+        }
+    }
+
+    /// Applies `ops` in order and returns the next snapshot plus the
+    /// number of fold calls. `self` is never modified; any error leaves
+    /// no observable effect.
+    #[allow(dead_code)]
+    pub(crate) fn apply(&self, ops: Vec<Op<N>>) -> Result<(Self, usize), CommitError> {
+        let mut w = Working {
+            nodes: self.nodes.clone(),
+            children: self.children.clone(),
+            parents: self.parents.clone(),
+            aggs: self.aggs.clone(),
+            dirty: BTreeSet::new(),
+        };
+        for op in ops {
+            w.apply_op(op)?;
+        }
+        let recomputed = 0; // propagation lands in the next task
+        Ok((
+            Snapshot {
+                version: Version(self.version.0 + 1),
+                nodes: w.nodes,
+                children: w.children,
+                parents: w.parents,
+                aggs: w.aggs,
+            },
+            recomputed,
+        ))
+    }
+}
+
+struct Working<N: Node> {
+    nodes: BTreeMap<NodeId, N>,
+    children: BTreeMap<NodeId, BTreeMap<NodeId, N::Edge>>,
+    parents: BTreeMap<NodeId, BTreeSet<NodeId>>,
+    aggs: BTreeMap<NodeId, N::Agg>,
+    dirty: BTreeSet<NodeId>,
+}
+
+impl<N: Node> Working<N> {
+    #[allow(dead_code)]
+    fn apply_op(&mut self, op: Op<N>) -> Result<(), CommitError> {
+        match op {
+            Op::AddNode { id, payload } => {
+                if self.nodes.contains_key(&id) {
+                    return Err(CommitError::DuplicateNode(id));
+                }
+                self.nodes.insert(id, payload);
+                self.children.insert(id, BTreeMap::new());
+                self.parents.insert(id, BTreeSet::new());
+                self.dirty.insert(id);
+            }
+            Op::RemoveNode { id } => {
+                if !self.nodes.contains_key(&id) {
+                    return Err(CommitError::UnknownNode(id));
+                }
+                if !self.children[&id].is_empty() || !self.parents[&id].is_empty() {
+                    return Err(CommitError::NodeHasEdges(id));
+                }
+                self.nodes.remove(&id);
+                self.children.remove(&id);
+                self.parents.remove(&id);
+                self.aggs.remove(&id);
+                self.dirty.remove(&id);
+            }
+            Op::AddEdge { parent, child, edge } => {
+                if !self.nodes.contains_key(&parent) {
+                    return Err(CommitError::UnknownNode(parent));
+                }
+                if !self.nodes.contains_key(&child) {
+                    return Err(CommitError::UnknownNode(child));
+                }
+                if self.children[&parent].contains_key(&child) {
+                    return Err(CommitError::DuplicateEdge { parent, child });
+                }
+                if parent == child || self.reaches(child, parent) {
+                    return Err(CommitError::CycleDetected { parent, child });
+                }
+                self.children.get_mut(&parent).unwrap().insert(child, edge);
+                self.parents.get_mut(&child).unwrap().insert(parent);
+                self.dirty.insert(parent);
+            }
+            Op::RemoveEdge { parent, child } => {
+                let had = self
+                    .children
+                    .get_mut(&parent)
+                    .is_some_and(|m| m.remove(&child).is_some());
+                if !had {
+                    return Err(CommitError::UnknownEdge { parent, child });
+                }
+                self.parents.get_mut(&child).unwrap().remove(&parent);
+                self.dirty.insert(parent);
+            }
+            Op::UpdatePayload { id, payload } => {
+                if !self.nodes.contains_key(&id) {
+                    return Err(CommitError::UnknownNode(id));
+                }
+                self.nodes.insert(id, payload);
+                self.dirty.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    fn reaches(&self, from: NodeId, target: NodeId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![from];
+        while let Some(n) = stack.pop() {
+            if n == target {
+                return true;
+            }
+            for &c in self.children[&n].keys() {
+                if seen.insert(c) {
+                    stack.push(c);
+                }
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct P(u64);
+
+    impl Node for P {
+        type Edge = u32;
+        type Agg = u64;
+        fn fold(&self, children: &[(&u32, &u64)]) -> u64 {
+            self.0 + children.iter().map(|(m, a)| u64::from(**m) * **a).sum::<u64>()
+        }
+    }
+
+    fn add(id: u64) -> Op<P> {
+        Op::AddNode { id: NodeId(id), payload: P(id) }
+    }
+
+    fn link(p: u64, c: u64) -> Op<P> {
+        Op::AddEdge { parent: NodeId(p), child: NodeId(c), edge: 1 }
+    }
+
+    #[test]
+    fn apply_builds_nodes_and_edges() {
+        let (s, _) = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap();
+        assert_eq!(s.version, Version(1));
+        assert_eq!(s.nodes.len(), 2);
+        assert!(s.children[&NodeId(1)].contains_key(&NodeId(2)));
+        assert!(s.parents[&NodeId(2)].contains(&NodeId(1)));
+    }
+
+    #[test]
+    fn duplicate_node_rejected() {
+        let err = Snapshot::<P>::empty().apply(vec![add(1), add(1)]).err().unwrap();
+        assert_eq!(err, CommitError::DuplicateNode(NodeId(1)));
+    }
+
+    #[test]
+    fn unknown_node_rejected() {
+        let err = Snapshot::<P>::empty()
+            .apply(vec![Op::UpdatePayload { id: NodeId(9), payload: P(0) }])
+            .err()
+            .unwrap();
+        assert_eq!(err, CommitError::UnknownNode(NodeId(9)));
+    }
+
+    #[test]
+    fn remove_node_with_edges_rejected() {
+        let err = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2), Op::RemoveNode { id: NodeId(2) }])
+            .err()
+            .unwrap();
+        assert_eq!(err, CommitError::NodeHasEdges(NodeId(2)));
+    }
+
+    #[test]
+    fn remove_edge_then_node_in_same_command_ok() {
+        let ops = vec![
+            add(1),
+            add(2),
+            link(1, 2),
+            Op::RemoveEdge { parent: NodeId(1), child: NodeId(2) },
+            Op::RemoveNode { id: NodeId(2) },
+        ];
+        let (s, _) = Snapshot::empty().apply(ops).unwrap();
+        assert_eq!(s.nodes.len(), 1);
+    }
+
+    #[test]
+    fn duplicate_and_unknown_edges_rejected() {
+        let base = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap().0;
+        assert_eq!(
+            base.apply(vec![link(1, 2)]).err().unwrap(),
+            CommitError::DuplicateEdge { parent: NodeId(1), child: NodeId(2) }
+        );
+        assert_eq!(
+            base.apply(vec![Op::RemoveEdge { parent: NodeId(2), child: NodeId(1) }])
+                .err()
+                .unwrap(),
+            CommitError::UnknownEdge { parent: NodeId(2), child: NodeId(1) }
+        );
+    }
+
+    #[test]
+    fn cycles_rejected() {
+        let base = Snapshot::empty()
+            .apply(vec![add(1), add(2), add(3), link(1, 2), link(2, 3)])
+            .unwrap()
+            .0;
+        assert_eq!(
+            base.apply(vec![link(3, 1)]).err().unwrap(),
+            CommitError::CycleDetected { parent: NodeId(3), child: NodeId(1) }
+        );
+        assert_eq!(
+            base.apply(vec![link(1, 1)]).err().unwrap(),
+            CommitError::CycleDetected { parent: NodeId(1), child: NodeId(1) }
+        );
+    }
+}

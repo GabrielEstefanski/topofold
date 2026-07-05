@@ -12,8 +12,10 @@ mod command;
 mod error;
 mod id;
 mod node;
+mod state;
 
 pub use command::{Command, Op, Receipt};
 pub use error::CommitError;
 pub use id::{CommandId, NodeId, Version};
 pub use node::Node;
+pub use state::Snapshot;
