@@ -58,6 +58,11 @@ impl<N: Node> Snapshot<N> {
         self.version
     }
 
+    #[cfg(feature = "persist")]
+    pub(crate) fn set_version(&mut self, version: Version) {
+        self.version = version;
+    }
+
     /// The node's current aggregate, or `None` if the node does not exist.
     pub fn agg(&self, id: NodeId) -> Option<&N::Agg> {
         self.aggs.get(&id)

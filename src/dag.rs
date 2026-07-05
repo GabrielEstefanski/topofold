@@ -90,6 +90,22 @@ impl<N: Node> Dag<N> {
         Ok(receipt)
     }
 
+    /// Wraps an existing snapshot in a fresh handle.
+    ///
+    /// The applied-command log starts empty, exactly as after a full
+    /// [`Dag::prune_applied`]: a stale retry of an old command fails the
+    /// version check instead of deduplicating.
+    pub fn from_snapshot(snapshot: Snapshot<N>) -> Self {
+        Dag {
+            inner: Arc::new(Inner {
+                current: RwLock::new(Arc::new(snapshot)),
+                writer: Mutex::new(AppliedLog {
+                    applied: HashMap::new(),
+                }),
+            }),
+        }
+    }
+
     /// Drops applied-log entries whose commit produced a version older
     /// than `before`, shrinking the deduplication window.
     ///

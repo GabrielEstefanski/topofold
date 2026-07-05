@@ -5,7 +5,9 @@
 //! durability contract.
 
 mod persist;
+mod snapshot;
 mod store;
 
 pub use persist::{PersistError, PersistedDag, ReplayReport, TornTail};
+pub use snapshot::{load_snapshot, save_snapshot};
 pub use store::{FileLog, LogStore, MemLog};

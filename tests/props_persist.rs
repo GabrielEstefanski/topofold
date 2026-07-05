@@ -8,7 +8,7 @@ use std::io;
 
 use common::*;
 use proptest::prelude::*;
-use topofold::log::{LogStore, MemLog, PersistError, PersistedDag};
+use topofold::log::{load_snapshot, save_snapshot, LogStore, MemLog, PersistError, PersistedDag};
 use topofold::*;
 
 /// Wraps a store and fails the Nth append with an injected IO error, so
@@ -175,6 +175,31 @@ proptest! {
             PersistedDag::<Part, _>::open(MemLog::from_bytes(bytes[..clean_len].to_vec()))
                 .unwrap();
         assert_same_state(&pd2.snapshot(), &pd3.snapshot());
+    }
+
+    /// P5: save then load equals the original, aggregates recomputed.
+    #[test]
+    fn p5_snapshot_round_trip(cmds in arb_command_seeds()) {
+        let dag = Dag::<Part>::new();
+        drive(&dag, &cmds, 0);
+        let snap = dag.snapshot();
+
+        let mut buf = Vec::new();
+        save_snapshot(&snap, &mut buf).unwrap();
+        let loaded: Snapshot<Part> = load_snapshot(&buf[..]).unwrap();
+
+        assert_same_state(&snap, &loaded);
+        prop_assert_eq!(loaded.version(), snap.version());
+
+        // A handle over the loaded snapshot keeps working.
+        let resumed = Dag::from_snapshot(loaded);
+        let v = resumed.snapshot().version();
+        let _ = resumed.commit(Command {
+            id: CommandId(999_999),
+            expected_version: v,
+            ops: vec![],
+        });
+        prop_assert_eq!(resumed.snapshot().version(), Version(v.0 + 1));
     }
 
     /// P6: header integrity. Terminated garbage is Corrupt, an unknown
