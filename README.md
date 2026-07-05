@@ -27,11 +27,13 @@ push; nothing below is claimed without a test behind it.
 Plus the oracle property: incremental aggregates always equal a full
 recomputation from scratch (`tests/props_core.rs`).
 
-## Example
+## Examples
 
-Multi-level BOM explosion is a small instance of the generic trait:
+Each example is a small instance of the generic trait:
 
-    cargo run --example bom_explosion
+    cargo run --example bom_explosion   # multi-level quantity rollup
+    cargo run --example feature_flags   # effective-flag cascade, conflict detection
+    cargo run --example critical_path   # slowest-chain rollup
 
 ## Non-goals (v1)
 
