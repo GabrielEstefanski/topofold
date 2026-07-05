@@ -46,6 +46,16 @@ assert_eq!(dag.snapshot().agg(NodeId(1)), Some(&16)); // 10 + 2 * 3
 
 The same snippet is the crate-level doctest, so CI compiles and runs it.
 
+## Persistence (feature `persist`)
+
+Write-ahead command log in JSON Lines: `commit` serializes, appends with
+fsync, then applies; reopening replays the log deterministically.
+
+- One process, one writer per store: there is no file locking.
+- Replay is O(n) in log lines; bound it by saving a snapshot, starting a
+  fresh log, and `Dag::from_snapshot`.
+- Rejected commands stay in the log and are re-rejected on replay.
+
 ## Guarantees
 
 Every guarantee is an executable property. CI runs all of them on every
@@ -60,6 +70,12 @@ push; nothing below is claimed without a test behind it.
 | G5 | Rejected commits never touch state | multi-op commands rejected atomically, snapshot pointer identity across rejections | `tests/props_commands.rs` (test job) |
 | G6 | Readers are isolated from in-flight commits | loom model checking of the commit/read handoff | `tests/loom.rs` (loom job) |
 | G7 | Independent commands converge in any order | interleavings with conflict retries reach equal states | `tests/props_confluence.rs` (test job) |
+| P1 | Acknowledged commits are durable (WAL: fsync before the engine) | acknowledged lines always present, IO faults never reach the engine | `tests/props_persist.rs` (test job, persist) |
+| P2 | Replay reproduces state, receipts and rejections | full comparison after reopen | `tests/props_persist.rs` (test job, persist) |
+| P3 | A torn tail is detected and dropped, never half-applied | truncation at arbitrary bytes | `tests/props_persist.rs` (test job, persist) |
+| P4 | Deduplication survives restart | original receipts returned after replay | `tests/props_persist.rs` (test job, persist) |
+| P5 | Snapshot save/load round-trips exactly | structural equality, recomputed aggregates | `tests/props_persist.rs` (test job, persist) |
+| P6 | Log header integrity, versioned format | malformed/wrong-version/torn headers | `tests/props_persist.rs` (test job, persist) |
 
 Plus the oracle property: incremental aggregates always equal a full
 recomputation from scratch (`tests/props_core.rs`).
@@ -74,9 +90,9 @@ cargo run --example feature_flags   # effective-flag cascade, conflict detection
 cargo run --example critical_path   # slowest-chain rollup
 ```
 
-## Non-goals (v1)
+## Non-goals
 
-- Persistence, serde, async: the core is a synchronous in-memory engine.
+- Async: the core is a synchronous in-memory engine.
 - Benchmarks or performance claims: correctness only; commits clone
   state O(n), documented and accepted.
 - Structural sharing: same reason.
@@ -86,7 +102,9 @@ cargo run --example critical_path   # slowest-chain rollup
   auditing; `prune_applied` shrinks it and only weakens dedup ergonomics,
   never safety (a pruned retry fails the version check).
 - Cycle-tolerant modes, `no_std`, MSRV policy, fine-grained locking,
-  logging/tracing integration.
+  logging/tracing integration, file locking / multi-process stores, log
+  compaction (checkpoint truncation is the v0.3 candidate), replay
+  diagnostics beyond `ReplayReport`.
 
 ## License
 
