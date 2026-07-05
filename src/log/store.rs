@@ -21,7 +21,9 @@ pub(crate) struct Header {
 /// one writer per store; nothing here locks across processes.
 pub trait LogStore {
     /// Appends one complete line (caller includes the trailing newline);
-    /// durable when it returns.
+    /// durable when it returns. On `Err` without a process crash the
+    /// store is left as if the call never happened; torn prefixes may
+    /// only remain after a crash.
     fn append(&mut self, line: &[u8]) -> io::Result<()>;
     /// Reads the whole log from the start.
     fn read_all(&mut self) -> io::Result<Vec<u8>>;
@@ -97,9 +99,17 @@ impl FileLog {
 
 impl LogStore for FileLog {
     fn append(&mut self, line: &[u8]) -> io::Result<()> {
-        self.file.seek(SeekFrom::End(0))?;
-        self.file.write_all(line)?;
-        self.file.sync_data()
+        let end = self.file.seek(SeekFrom::End(0))?;
+        let result = self
+            .file
+            .write_all(line)
+            .and_then(|()| self.file.sync_data());
+        if result.is_err() {
+            // A failed append must not leave a partial line: a later
+            // retry would bury it as a terminated, unparseable line.
+            let _ = self.file.set_len(end);
+        }
+        result
     }
 
     fn read_all(&mut self) -> io::Result<Vec<u8>> {
