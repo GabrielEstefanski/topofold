@@ -67,13 +67,21 @@ fn drive_persisted<S: LogStore>(pd: &PersistedDag<Part, S>, cmds: &[Vec<OpSeed>]
     outcomes
 }
 
+/// Commands plus a fault index bounded by the appends they can produce
+/// (one header + one append per command), so every generated fault fires.
+fn arb_cmds_and_fault() -> impl Strategy<Value = (Vec<Vec<OpSeed>>, Option<usize>)> {
+    arb_command_seeds().prop_flat_map(|cmds| {
+        let max_appends = cmds.len() + 1;
+        (Just(cmds), proptest::option::of(0..max_appends))
+    })
+}
+
 proptest! {
     /// P1: every acknowledged command is a complete line in the log, and
     /// an append failure never reaches the engine.
     #[test]
     fn p1_acknowledged_commands_are_durable(
-        cmds in arb_command_seeds(),
-        fail_at in proptest::option::of(0usize..40),
+        (cmds, fail_at) in arb_cmds_and_fault(),
     ) {
         let store = FaultyLog { inner: MemLog::new(), fail_at, appends: 0 };
         let Ok((pd, _)) = PersistedDag::<Part, _>::open(store) else {
