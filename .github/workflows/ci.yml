@@ -7,23 +7,31 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        features: ["", "--features serde", "--features persist"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets ${{ matrix.features }} -- -D warnings
 
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        features: ["", "--features serde", "--features persist"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
-      - run: cargo run --example bom_explosion
-      - run: cargo run --example feature_flags
-      - run: cargo run --example critical_path
+      - run: cargo test ${{ matrix.features }}
+      - if: matrix.features == ''
+        run: |
+          cargo run --example bom_explosion
+          cargo run --example feature_flags
+          cargo run --example critical_path
 
   loom:
     runs-on: ubuntu-latest
@@ -42,4 +50,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo doc --no-deps
+      - run: cargo doc --no-deps --features persist

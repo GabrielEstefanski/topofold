@@ -14,7 +14,10 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features persist -- -D warnings
       - run: cargo test
+      - run: cargo test --features serde
+      - run: cargo test --features persist
       - run: cargo run --example bom_explosion
       - run: cargo run --example feature_flags
       - run: cargo run --example critical_path
