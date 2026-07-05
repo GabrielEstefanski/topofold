@@ -47,6 +47,9 @@ mod node;
 mod state;
 mod sync;
 
+#[cfg(feature = "persist")]
+pub mod log;
+
 pub use command::{Command, Op, Receipt};
 pub use dag::Dag;
 pub use error::CommitError;
