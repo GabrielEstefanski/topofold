@@ -1,0 +1,52 @@
+# topofold
+
+Incremental fold propagation over a DAG, with optimistic concurrent
+editing and idempotent, retry-safe commands. Small by design: no unsafe
+code, no runtime dependencies.
+
+The library maintains one aggregate per node, defined by a user-supplied
+fold over the node's payload and its children. Commits are versioned
+command batches: stale versions are rejected, replayed commands are
+deduplicated, and every state transition is atomic.
+
+## Guarantees
+
+Every guarantee is an executable property. CI runs all of them on every
+push; nothing below is claimed without a test behind it.
+
+| # | Guarantee | Property | Where |
+| -- | --------- | -------- | ----- |
+| G1 | No committed state contains a cycle | topo order covers all nodes after arbitrary command sequences | `tests/props_core.rs` (test job) |
+| G2 | Deterministic propagation order | same sequence, same state, bit for bit | `tests/props_core.rs` (test job) |
+| G3 | Folds run at most once per commit, only when an input changed | fold-call log equals `Receipt::recomputed`, no duplicates | `tests/props_commands.rs` (test job) |
+| G4 | Commands are idempotent under retry | resubmission returns the original receipt, state unchanged | `tests/props_commands.rs` (test job) |
+| G5 | Rejected commits never touch state | multi-op commands rejected atomically, snapshot pointer identity across rejections | `tests/props_commands.rs` (test job) |
+| G6 | Readers are isolated from in-flight commits | loom model checking of the commit/read handoff | `tests/loom.rs` (loom job) |
+| G7 | Independent commands converge in any order | interleavings with conflict retries reach equal states | `tests/props_confluence.rs` (test job) |
+
+Plus the oracle property: incremental aggregates always equal a full
+recomputation from scratch (`tests/props_core.rs`).
+
+## Example
+
+Multi-level BOM explosion is a small instance of the generic trait:
+
+    cargo run --example bom_explosion
+
+## Non-goals (v1)
+
+- Persistence, serde, async: the core is a synchronous in-memory engine.
+- Benchmarks or performance claims: correctness only; commits clone
+  state O(n), documented and accepted.
+- Structural sharing: same reason.
+- Automatic conflict merge: conflicts are detected and reported, merging
+  is the caller's policy decision.
+- Undo/history: the applied-command log exists for deduplication, not
+  auditing; `prune_applied` shrinks it and only weakens dedup ergonomics,
+  never safety (a pruned retry fails the version check).
+- Cycle-tolerant modes, `no_std`, MSRV policy, fine-grained locking,
+  logging/tracing integration.
+
+## License
+
+MIT OR Apache-2.0
