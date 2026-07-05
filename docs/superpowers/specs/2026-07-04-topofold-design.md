@@ -43,8 +43,8 @@ example instance of the generic trait.
 Each row becomes a property test and a line in the README proof table
 (guarantee -> property -> test file -> CI job).
 
-| #  | Guarantee | Proof |
-|----|-----------|-------|
+| # | Guarantee | Proof |
+| -- | --------- | ----- |
 | G1 | Acyclicity: no committed state contains a cycle; a commit that would introduce one fails atomically | proptest: arbitrary command sequences, invariant checked after every commit |
 | G2 | Deterministic order: recomputation in topological order with stable tie-break (node id); same state + same delta produces identical results | proptest: apply twice, compare |
 | G3 | At-most-once with early cutoff: per commit, each affected node's fold runs at most once, and only if some child's aggregate changed | fold-call counter + proptest |
@@ -55,6 +55,16 @@ Each row becomes a property test and a line in the README proof table
 
 Oracle property (the most valuable single test): incremental aggregates equal
 a full recomputation from scratch, for any generated DAG and command sequence.
+
+G7, operational definition (to prevent over-reading the claim):
+
+- It applies to independent commands over the same initial state.
+  Independent means the affected node/edge sets do not overlap in a way
+  that changes each other's outcome.
+- Version conflicts may occur during execution; the property test retries
+  rejected commands with a refreshed `expected_version` (same `CommandId`,
+  see the retry pattern in the commit pipeline) and evaluates convergence
+  of the final states.
 
 ## Public API
 
@@ -103,6 +113,24 @@ Identity and ordering rules (they back G2 and G4):
 - `fold` receives children sorted by ascending `NodeId`. Determinism (G2)
   requires a defined order; this is it.
 
+`UpdatePayload` semantics:
+
+- The payload is part of the node's state and is an input to `fold`:
+  `self` in `fold(&self, children)` is the current (already updated)
+  payload. The docs state this rule explicitly.
+- `UpdatePayload` always marks the node itself dirty, even if the fold
+  implementation happens to ignore the payload.
+
+`CommandId` policy (idempotency-key semantics):
+
+- If a `CommandId` is already in the applied log, the library does not
+  compare the incoming ops against the original command. It returns the
+  original receipt with `deduplicated: true`. The client is responsible
+  for ensuring one `CommandId` always denotes the same semantic command.
+- The applied log records applied commands only. A command rejected with
+  `Conflict` is not logged; the intended retry pattern is to resubmit the
+  same `CommandId` with a refreshed `expected_version`.
+
 Multi-level BOM explosion lives in `examples/bom_explosion.rs` as a trait
 instance (payload = part, edge = multiplicity, fold = quantity rollup),
 roughly 40 lines. The core does not know what a BOM is.
@@ -123,9 +151,17 @@ Stages; shared state is touched only in the last step.
 4. Cycle check for new edges (DFS restricted to the affected region).
 5. Build the new state in private memory: clone node/edge maps, apply ops.
    Full O(n) clone per commit, documented limitation (no structural sharing).
-6. Propagation: dirty set = changed nodes; Kahn topological order over the
-   affected ancestor subgraph; each fold at most once; early cutoff when the
-   recomputed `Agg` is unchanged.
+6. Propagation, defined precisely (backs G3 and the oracle property):
+   - The initial dirty set contains nodes whose payload changed
+     (`UpdatePayload`, `AddNode`) and nodes whose child set changed
+     (the parent side of every added or removed edge; parents of a
+     removed node).
+   - Recomputation walks the ancestors of the dirty set within the
+     affected subgraph, in stable topological order (ties broken by
+     ascending `NodeId`).
+   - Each node is recomputed at most once per commit.
+   - Early cutoff: if a node's recomputed `Agg` equals the previous one,
+     its ancestors are not propagated through that path.
 7. Atomic pointer swap + append `(cmd.id -> receipt)` to the applied log.
 
 Failure at any stage before step 7 leaves state untouched. G5 atomicity holds
@@ -137,7 +173,15 @@ Readers hold the lock only to clone the `Arc`, never while reading data.
 No `unsafe` anywhere (stated in README).
 
 Known limitation: the applied-command log grows unboundedly; mitigated by the
-explicit `prune_applied(before_version)` and one honest line in the docs.
+explicit `prune_applied(before_version)`. Pruning semantics, documented:
+
+- `prune_applied` shrinks the deduplication window. A pruned `CommandId`
+  that gets resubmitted is treated as a new, normal command.
+- Safety is preserved even then: the original command advanced the version,
+  so a stale retry carrying the original `expected_version` fails with
+  `Conflict` instead of reapplying. The version check is the second line
+  of defense; pruning degrades ergonomics (original receipt becomes a
+  `Conflict` error), never safety.
 
 ## Testing
 
@@ -179,11 +223,11 @@ pairs; BOM example trimmed. Decided now so it is not renegotiated mid-build.
 ## Schedule (10 sessions, 2-3h each)
 
 | Sessions | Deliverable |
-|----------|-------------|
-| 1-2  | Scaffolding, core types, snapshot, op validation, cycle check, unit tests |
-| 3-4  | Propagation (topo + cutoff), oracle property |
-| 5-6  | Command layer: version, conflict, dedup; proptests G1-G5, G7 |
-| 7-8  | Concurrency layer, `cfg(loom)` shims, 3 loom tests (G6) |
+| -------- | ----------- |
+| 1-2 | Scaffolding, core types, snapshot, op validation, cycle check, unit tests |
+| 3-4 | Propagation (topo + cutoff), oracle property |
+| 5-6 | Command layer: version, conflict, dedup; proptests G1-G5, G7 |
+| 7-8 | Concurrency layer, `cfg(loom)` shims, 3 loom tests (G6) |
 | 9-10 | CI, README proof table, `examples/bom_explosion.rs`, rustdoc pass |
 
 Stretch, only if time remains: publish `v0.1.0` on crates.io.
