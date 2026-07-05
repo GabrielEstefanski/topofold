@@ -38,6 +38,9 @@ pub enum OpSeed {
 /// Seeds over the id range `lo..hi`. Invalid ops (duplicates, unknown
 /// nodes, cycles) are intentionally generated: rejected commands must
 /// leave no trace, and the properties assert exactly that.
+///
+/// Keep ranges small: `Part::fold` saturates, and near `u64::MAX` two
+/// different miscomputations could clamp equal and blunt the oracle.
 pub fn arb_seed_in(lo: u64, hi: u64) -> impl Strategy<Value = OpSeed> {
     prop_oneof![
         (lo..hi, 0..100u64).prop_map(|(id, cost)| OpSeed::Add { id, cost }),
