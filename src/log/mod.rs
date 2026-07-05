@@ -4,6 +4,8 @@
 //! One process, one writer per store; see [`FileLog`] for the exact
 //! durability contract.
 
+mod persist;
 mod store;
 
+pub use persist::{PersistError, PersistedDag, ReplayReport, TornTail};
 pub use store::{FileLog, LogStore, MemLog};

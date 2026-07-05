@@ -5,13 +5,11 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-#[allow(dead_code)]
 pub(crate) const FORMAT_VERSION: u64 = 1;
 
 /// First line of every log. Unknown extra fields are accepted so later
 /// versions can add them without breaking this reader.
 #[derive(serde::Serialize, serde::Deserialize)]
-#[allow(dead_code)]
 pub(crate) struct Header {
     pub topofold_log: u64,
 }
