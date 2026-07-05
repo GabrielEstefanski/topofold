@@ -103,6 +103,10 @@ pub struct ReplayReport {
 /// `commit` serializes, durably appends, then submits, all under one
 /// writer mutex, so log order equals apply order. Readers use
 /// [`PersistedDag::snapshot`] and never touch the store.
+///
+/// `N` and `N::Edge` must survive a JSON round-trip: non-finite floats do
+/// not (`serde_json` writes them as `null`, which fails to deserialize),
+/// and a command carrying one is acknowledged but poisons replay.
 pub struct PersistedDag<N: Node, S: LogStore> {
     dag: Dag<N>,
     store: Mutex<S>,
@@ -120,7 +124,11 @@ where
     /// determinism reproduces the original state, receipts, and
     /// rejections. Cost is O(n) in log lines and the whole log is read
     /// into memory; bounding replay time is the caller's job (save a
-    /// snapshot, start a fresh log, [`Dag::from_snapshot`]).
+    /// snapshot, start a fresh log, [`Dag::from_snapshot`]) — but note
+    /// that call returns a plain [`Dag`], not a `PersistedDag`: this
+    /// version has no way to attach the resumed handle back onto a log,
+    /// so the caller must reintroduce persistence itself. Checkpointing
+    /// a `PersistedDag` straight onto a snapshot is future work.
     ///
     /// A final newline-less fragment is a torn write: reported, truncated,
     /// never applied. An empty store is initialized with a header.
