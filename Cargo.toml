@@ -1,10 +1,12 @@
 [package]
 name = "topofold"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Incremental fold propagation over a DAG with tested guarantees"
 repository = "https://github.com/gabrielestefanski/topofold"
+keywords = ["dag", "graph", "incremental", "propagation", "bom"]
+categories = ["data-structures", "algorithms", "concurrency"]
 
 [dependencies]
 
