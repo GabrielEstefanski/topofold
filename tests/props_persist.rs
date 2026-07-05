@@ -67,6 +67,38 @@ fn drive_persisted<S: LogStore>(pd: &PersistedDag<Part, S>, cmds: &[Vec<OpSeed>]
     outcomes
 }
 
+/// Like `drive_persisted`, but the noise byte makes some submissions a
+/// verbatim retry of the previous command or a stale-version attempt, so
+/// the log contains duplicate lines and version conflicts.
+fn drive_noisy(
+    pd: &PersistedDag<Part, MemLog>,
+    cmds: &[(Vec<OpSeed>, u8)],
+) -> Vec<(Command<Part>, Result<Receipt, CommitError>)> {
+    let mut outcomes: Vec<(Command<Part>, Result<Receipt, CommitError>)> = Vec::new();
+    for (i, (seeds, noise)) in cmds.iter().enumerate() {
+        let cmd = match noise % 4 {
+            1 if !outcomes.is_empty() => outcomes.last().unwrap().0.clone(),
+            2 => Command {
+                id: CommandId(500_000 + i as u128),
+                expected_version: Version(pd.snapshot().version().0.saturating_sub(1)),
+                ops: to_ops(seeds),
+            },
+            _ => Command {
+                id: CommandId(i as u128),
+                expected_version: pd.snapshot().version(),
+                ops: to_ops(seeds),
+            },
+        };
+        let res = match pd.commit(cmd.clone()) {
+            Ok(r) => Ok(r),
+            Err(PersistError::Commit(e)) => Err(e),
+            Err(e) => panic!("unexpected error: {e:?}"),
+        };
+        outcomes.push((cmd, res));
+    }
+    outcomes
+}
+
 /// Commands plus a fault index bounded by the appends they can produce
 /// (one header + one append per command), so every generated fault fires.
 fn arb_cmds_and_fault() -> impl Strategy<Value = (Vec<Vec<OpSeed>>, Option<usize>)> {
@@ -107,21 +139,43 @@ proptest! {
     /// P2: reopening the log reproduces the state, the applied count, the
     /// rejection sequence, and (via dedup) every original receipt.
     #[test]
-    fn p2_replay_reproduces_state_and_receipts(cmds in arb_command_seeds()) {
+    fn p2_replay_reproduces_state_and_receipts(
+        cmds in proptest::collection::vec(
+            (proptest::collection::vec(arb_seed(), 1..5), proptest::prelude::any::<u8>()),
+            1..25,
+        )
+    ) {
         let (pd, _) = PersistedDag::<Part, _>::open(MemLog::new()).unwrap();
-        let outcomes = drive_persisted(&pd, &cmds);
+        let outcomes = drive_noisy(&pd, &cmds);
         let live = pd.snapshot();
         let mut store = pd.into_store();
         let bytes = store.read_all().unwrap();
 
         let (pd2, report) = PersistedDag::<Part, _>::open(MemLog::from_bytes(bytes)).unwrap();
         assert_same_state(&live, &pd2.snapshot());
-        prop_assert_eq!(report.applied, outcomes.iter().filter(|(_, r)| r.is_ok()).count());
+        prop_assert_eq!(
+            report.applied,
+            outcomes
+                .iter()
+                .filter(|(_, r)| matches!(r, Ok(rec) if !rec.deduplicated))
+                .count()
+        );
         let expected: Vec<&CommitError> =
             outcomes.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
         let got: Vec<&CommitError> = report.rejections.iter().map(|(_, e)| e).collect();
         prop_assert_eq!(got, expected);
         prop_assert!(report.torn_tail.is_none());
+
+        for (cmd, res) in &outcomes {
+            if let Ok(original) = res {
+                let replayed = pd2.commit(cmd.clone()).unwrap();
+                prop_assert!(replayed.deduplicated);
+                prop_assert_eq!(
+                    (replayed.version, replayed.recomputed),
+                    (original.version, original.recomputed)
+                );
+            }
+        }
     }
 
     /// P4: a CommandId applied before the "crash" is deduplicated after
