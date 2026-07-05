@@ -1,0 +1,18 @@
+[package]
+name = "topofold"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Incremental fold propagation over a DAG with tested guarantees"
+repository = "https://github.com/gabrielestefanski/topofold"
+
+[dependencies]
+
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[dev-dependencies]
+proptest = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
