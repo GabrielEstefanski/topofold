@@ -7,7 +7,6 @@ use crate::{CommitError, Node, NodeId, Op, Version};
 /// An immutable view of the DAG at one version.
 ///
 /// A held snapshot never changes; commits publish new snapshots instead.
-#[allow(dead_code)]
 pub struct Snapshot<N: Node> {
     version: Version,
     nodes: BTreeMap<NodeId, N>,
@@ -54,6 +53,91 @@ impl<N: Node> Snapshot<N> {
             },
             recomputed,
         ))
+    }
+
+    /// The version this snapshot represents.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// The node's current aggregate, or `None` if the node does not exist.
+    pub fn agg(&self, id: NodeId) -> Option<&N::Agg> {
+        self.aggs.get(&id)
+    }
+
+    /// The node's payload, or `None` if the node does not exist.
+    pub fn payload(&self, id: NodeId) -> Option<&N> {
+        self.nodes.get(&id)
+    }
+
+    /// Whether the node exists in this snapshot.
+    pub fn contains(&self, id: NodeId) -> bool {
+        self.nodes.contains_key(&id)
+    }
+
+    /// Number of nodes.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Whether the DAG has no nodes.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// All node ids in ascending order.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.nodes.keys().copied()
+    }
+
+    /// The node's children with edge data, ascending by child id.
+    /// Empty for unknown nodes.
+    pub fn children(&self, id: NodeId) -> impl Iterator<Item = (NodeId, &N::Edge)> + '_ {
+        self.children
+            .get(&id)
+            .into_iter()
+            .flat_map(|m| m.iter().map(|(&c, e)| (c, e)))
+    }
+
+    /// Topological order: every node appears after all of its parents,
+    /// ties broken by ascending id.
+    pub fn topo_iter(&self) -> impl Iterator<Item = NodeId> {
+        let mut indegree: BTreeMap<NodeId, usize> =
+            self.nodes.keys().map(|&n| (n, self.parents[&n].len())).collect();
+        let mut ready: BTreeSet<NodeId> = indegree
+            .iter()
+            .filter(|(_, &d)| d == 0)
+            .map(|(&n, _)| n)
+            .collect();
+        let mut out = Vec::with_capacity(self.nodes.len());
+        while let Some(n) = ready.pop_first() {
+            out.push(n);
+            for &c in self.children[&n].keys() {
+                let d = indegree.get_mut(&c).unwrap();
+                *d -= 1;
+                if *d == 0 {
+                    ready.insert(c);
+                }
+            }
+        }
+        out.into_iter()
+    }
+
+    /// Nodes reachable from `root` via child edges, ascending by id.
+    /// Excludes `root`; empty for unknown nodes.
+    pub fn descendants(&self, root: NodeId) -> impl Iterator<Item = NodeId> {
+        let mut seen = BTreeSet::new();
+        if self.nodes.contains_key(&root) {
+            let mut stack = vec![root];
+            while let Some(n) = stack.pop() {
+                for &c in self.children[&n].keys() {
+                    if seen.insert(c) {
+                        stack.push(c);
+                    }
+                }
+            }
+        }
+        seen.into_iter()
     }
 }
 
@@ -352,5 +436,25 @@ mod tests {
             .apply(vec![Op::UpdatePayload { id: NodeId(3), payload: P(30) }])
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn read_api_exposes_state() {
+        let (s, _) = Snapshot::empty()
+            .apply(vec![add(3), add(1), add(2), link(1, 2), link(1, 3), link(2, 3)])
+            .unwrap();
+        assert_eq!(s.version(), Version(1));
+        assert!(s.contains(NodeId(2)) && !s.contains(NodeId(9)));
+        assert_eq!(s.len(), 3);
+        assert_eq!(s.payload(NodeId(3)), Some(&P(3)));
+        assert_eq!(s.nodes().collect::<Vec<_>>(), vec![NodeId(1), NodeId(2), NodeId(3)]);
+        assert_eq!(
+            s.children(NodeId(1)).map(|(c, _)| c).collect::<Vec<_>>(),
+            vec![NodeId(2), NodeId(3)]
+        );
+        assert_eq!(s.children(NodeId(9)).count(), 0);
+        assert_eq!(s.topo_iter().collect::<Vec<_>>(), vec![NodeId(1), NodeId(2), NodeId(3)]);
+        assert_eq!(s.descendants(NodeId(1)).collect::<Vec<_>>(), vec![NodeId(2), NodeId(3)]);
+        assert_eq!(s.descendants(NodeId(3)).count(), 0);
     }
 }
