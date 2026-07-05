@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::log::store::{Header, LogStore, FORMAT_VERSION};
 use crate::sync::{Arc, Mutex};
-use crate::{Command, CommitError, Dag, Node, Snapshot};
+use crate::{Command, CommitError, Dag, Node, Receipt, Snapshot};
 
 /// Why a persistence operation failed.
 #[derive(Debug)]
@@ -214,6 +214,26 @@ where
     pub fn into_store(self) -> S {
         self.store.into_inner().unwrap()
     }
+
+    /// Write-ahead commit: serialize, durably append, then submit.
+    ///
+    /// Under one writer mutex, so the log order equals the apply order.
+    /// A serialization error writes nothing; a store error submits
+    /// nothing; an engine rejection leaves the appended line in the log
+    /// and replay re-rejects it deterministically. Resubmitting an
+    /// applied `CommandId` appends a duplicate line and returns the
+    /// original receipt, exactly like [`Dag::commit`].
+    ///
+    /// # Errors
+    ///
+    /// `Serde`, `Io`, or `Commit` per the stage that failed.
+    pub fn commit(&self, cmd: Command<N>) -> Result<Receipt, PersistError> {
+        let mut store = self.store.lock().unwrap();
+        let mut line = serde_json::to_vec(&cmd)?;
+        line.push(b'\n');
+        store.append(&line)?;
+        Ok(self.dag.commit(cmd)?)
+    }
 }
 
 fn append_header<S: LogStore>(store: &mut S) -> Result<(), PersistError> {
@@ -229,7 +249,7 @@ fn append_header<S: LogStore>(store: &mut S) -> Result<(), PersistError> {
 mod tests {
     use super::*;
     use crate::log::MemLog;
-    use crate::{NodeId, Version};
+    use crate::{NodeId, Op, Version};
 
     #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
     struct P(u64);
@@ -251,6 +271,14 @@ mod tests {
     }
 
     const HEADER: &str = "{\"topofold_log\":1}\n";
+
+    fn cmd(id: u128, v: u64, ops: Vec<Op<P>>) -> Command<P> {
+        Command {
+            id: crate::CommandId(id),
+            expected_version: Version(v),
+            ops,
+        }
+    }
 
     #[test]
     fn empty_store_gets_a_header() {
@@ -323,5 +351,83 @@ mod tests {
         assert!(pd.snapshot().is_empty());
         let mut store = pd.into_store();
         assert_eq!(store.read_all().unwrap(), HEADER.as_bytes());
+    }
+
+    #[test]
+    fn commit_appends_before_engine_and_survives_reopen() {
+        let (pd, _) = open(b"").unwrap();
+        pd.commit(cmd(
+            1,
+            0,
+            vec![Op::AddNode {
+                id: NodeId(1),
+                payload: P(5),
+            }],
+        ))
+        .unwrap();
+        let r = pd.commit(cmd(
+            2,
+            1,
+            vec![Op::UpdatePayload {
+                id: NodeId(1),
+                payload: P(7),
+            }],
+        ));
+        assert!(r.is_ok());
+        let mut store = pd.into_store();
+        let bytes = store.read_all().unwrap();
+        let (pd2, report) = PersistedDag::<P, _>::open(MemLog::from_bytes(bytes)).unwrap();
+        assert_eq!(report.applied, 2);
+        assert_eq!(pd2.snapshot().agg(NodeId(1)), Some(&7));
+    }
+
+    #[test]
+    fn rejected_commits_stay_in_the_log_and_replay_rejects_again() {
+        let (pd, _) = open(b"").unwrap();
+        pd.commit(cmd(
+            1,
+            0,
+            vec![Op::AddNode {
+                id: NodeId(1),
+                payload: P(5),
+            }],
+        ))
+        .unwrap();
+        let err = pd.commit(cmd(2, 0, vec![Op::RemoveNode { id: NodeId(1) }]));
+        assert!(matches!(
+            err,
+            Err(PersistError::Commit(CommitError::Conflict { .. }))
+        ));
+        let mut store = pd.into_store();
+        let bytes = store.read_all().unwrap();
+        assert_eq!(bytes.iter().filter(|&&b| b == b'\n').count(), 3); // header + 2 lines
+        let (_, report) = PersistedDag::<P, _>::open(MemLog::from_bytes(bytes)).unwrap();
+        assert_eq!(report.applied, 1);
+        assert_eq!(report.rejections.len(), 1);
+    }
+
+    #[test]
+    fn dedup_retry_appends_a_duplicate_line_and_still_dedups() {
+        let (pd, _) = open(b"").unwrap();
+        let make = || {
+            cmd(
+                1,
+                0,
+                vec![Op::AddNode {
+                    id: NodeId(1),
+                    payload: P(5),
+                }],
+            )
+        };
+        let r1 = pd.commit(make()).unwrap();
+        let r2 = pd.commit(make()).unwrap();
+        assert!(r2.deduplicated);
+        assert_eq!((r2.version, r2.recomputed), (r1.version, r1.recomputed));
+        let mut store = pd.into_store();
+        let bytes = store.read_all().unwrap();
+        let (pd2, report) = PersistedDag::<P, _>::open(MemLog::from_bytes(bytes)).unwrap();
+        assert_eq!(report.applied, 1); // second line deduplicated on replay too
+        assert_eq!(report.rejections.len(), 0);
+        assert_eq!(pd2.snapshot().version(), Version(1));
     }
 }
