@@ -43,7 +43,7 @@ impl<N: Node> Snapshot<N> {
         for op in ops {
             w.apply_op(op)?;
         }
-        let recomputed = 0; // propagation lands in the next task
+        let recomputed = w.propagate();
         Ok((
             Snapshot {
                 version: Version(self.version.0 + 1),
@@ -146,6 +146,60 @@ impl<N: Node> Working<N> {
         }
         false
     }
+
+    /// Recomputes aggregates for the ancestor closure of the dirty set.
+    ///
+    /// Stable topological order (children first, ties by ascending id);
+    /// each node folds at most once, and only if it is dirty or a child's
+    /// aggregate changed; an unchanged result stops propagation upward
+    /// through that node. Returns the number of fold calls.
+    fn propagate(&mut self) -> usize {
+        let mut affected = BTreeSet::new();
+        let mut stack: Vec<NodeId> = self.dirty.iter().copied().collect();
+        while let Some(n) = stack.pop() {
+            if affected.insert(n) {
+                stack.extend(self.parents[&n].iter().copied());
+            }
+        }
+
+        let mut indegree: BTreeMap<NodeId, usize> = affected
+            .iter()
+            .map(|&n| (n, self.children[&n].keys().filter(|c| affected.contains(c)).count()))
+            .collect();
+        let mut ready: BTreeSet<NodeId> = indegree
+            .iter()
+            .filter(|(_, &d)| d == 0)
+            .map(|(&n, _)| n)
+            .collect();
+
+        let mut changed = BTreeSet::new();
+        let mut recomputed = 0;
+        while let Some(n) = ready.pop_first() {
+            let needs =
+                self.dirty.contains(&n) || self.children[&n].keys().any(|c| changed.contains(c));
+            if needs {
+                let child_view: Vec<(&N::Edge, &N::Agg)> = self.children[&n]
+                    .iter()
+                    .map(|(c, e)| (e, &self.aggs[c]))
+                    .collect();
+                let new = self.nodes[&n].fold(&child_view);
+                recomputed += 1;
+                if self.aggs.get(&n) != Some(&new) {
+                    self.aggs.insert(n, new);
+                    changed.insert(n);
+                }
+            }
+            for &p in &self.parents[&n] {
+                if let Some(d) = indegree.get_mut(&p) {
+                    *d -= 1;
+                    if *d == 0 {
+                        ready.insert(p);
+                    }
+                }
+            }
+        }
+        recomputed
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +300,57 @@ mod tests {
             base.apply(vec![link(1, 1)]).err().unwrap(),
             CommitError::CycleDetected { parent: NodeId(1), child: NodeId(1) }
         );
+    }
+
+    fn agg(s: &Snapshot<P>, id: u64) -> u64 {
+        *s.aggs.get(&NodeId(id)).unwrap()
+    }
+
+    #[test]
+    fn new_nodes_get_aggregates() {
+        let (s, n) = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap();
+        assert_eq!(agg(&s, 2), 2);
+        assert_eq!(agg(&s, 1), 1 + 2);
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn diamond_folds_each_node_once() {
+        // 1 -> 2 -> 4 and 1 -> 3 -> 4: updating 4 recomputes 4, 2, 3, 1.
+        let base = Snapshot::empty()
+            .apply(vec![add(1), add(2), add(3), add(4), link(1, 2), link(1, 3), link(2, 4), link(3, 4)])
+            .unwrap()
+            .0;
+        let (s, n) = base
+            .apply(vec![Op::UpdatePayload { id: NodeId(4), payload: P(40) }])
+            .unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(agg(&s, 4), 40);
+        assert_eq!(agg(&s, 2), 2 + 40);
+        assert_eq!(agg(&s, 1), 1 + (2 + 40) + (3 + 40));
+    }
+
+    #[test]
+    fn unchanged_aggregate_cuts_propagation() {
+        let base = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap().0;
+        // Same payload value: node 2 is dirty and folds, but its aggregate
+        // is unchanged, so node 1 must not fold.
+        let (s, n) = base
+            .apply(vec![Op::UpdatePayload { id: NodeId(2), payload: P(2) }])
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(agg(&s, 1), 1 + 2);
+    }
+
+    #[test]
+    fn untouched_region_not_recomputed() {
+        let base = Snapshot::empty()
+            .apply(vec![add(1), add(2), add(3), link(1, 2)])
+            .unwrap()
+            .0;
+        let (_, n) = base
+            .apply(vec![Op::UpdatePayload { id: NodeId(3), payload: P(30) }])
+            .unwrap();
+        assert_eq!(n, 1);
     }
 }
