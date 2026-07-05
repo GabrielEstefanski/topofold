@@ -65,11 +65,12 @@ impl LogStore for MemLog {
     }
 }
 
-/// File-backed store. `append` is `write_all` + `sync_data`: every
-/// acknowledged line has reached the disk.
+/// File-backed store: `append` seeks to the end, writes the whole line,
+/// and syncs it, so every acknowledged line has reached the disk.
 ///
 /// Single process, single writer: there is no file locking; a second
-/// process writing the same file corrupts it.
+/// process writing the same file corrupts it. Seek-to-end (rather than
+/// append mode) is safe under exactly that contract; see [`FileLog::open`].
 pub struct FileLog {
     file: File,
 }
