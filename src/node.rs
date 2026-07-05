@@ -10,9 +10,9 @@
 ///   equal aggregate.
 pub trait Node: Clone + Send + Sync + 'static {
     /// Data on a parent-to-child edge, e.g. a multiplicity.
-    type Edge: Clone + Send + Sync + 'static + std::fmt::Debug;
+    type Edge: Clone + Send + Sync + 'static;
     /// Aggregate rolled up from children, e.g. an effective quantity.
-    type Agg: Clone + PartialEq + Send + Sync + 'static + std::fmt::Debug;
+    type Agg: Clone + PartialEq + Send + Sync + 'static;
     /// Computes this node's aggregate from its payload and its children's
     /// edges and aggregates.
     fn fold(&self, children: &[(&Self::Edge, &Self::Agg)]) -> Self::Agg;
