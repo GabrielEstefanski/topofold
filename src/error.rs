@@ -29,13 +29,21 @@ pub enum CommitError {
 impl fmt::Display for CommitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Conflict { current } => write!(f, "stale expected version, current is {current:?}"),
+            Self::Conflict { current } => {
+                write!(f, "stale expected version, current is {current:?}")
+            }
             Self::DuplicateNode(id) => write!(f, "node {id:?} already exists"),
             Self::UnknownNode(id) => write!(f, "node {id:?} does not exist"),
-            Self::DuplicateEdge { parent, child } => write!(f, "edge {parent:?} -> {child:?} already exists"),
-            Self::UnknownEdge { parent, child } => write!(f, "edge {parent:?} -> {child:?} does not exist"),
+            Self::DuplicateEdge { parent, child } => {
+                write!(f, "edge {parent:?} -> {child:?} already exists")
+            }
+            Self::UnknownEdge { parent, child } => {
+                write!(f, "edge {parent:?} -> {child:?} does not exist")
+            }
             Self::NodeHasEdges(id) => write!(f, "node {id:?} still has incident edges"),
-            Self::CycleDetected { parent, child } => write!(f, "edge {parent:?} -> {child:?} would create a cycle"),
+            Self::CycleDetected { parent, child } => {
+                write!(f, "edge {parent:?} -> {child:?} would create a cycle")
+            }
         }
     }
 }

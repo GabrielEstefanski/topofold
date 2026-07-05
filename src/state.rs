@@ -100,8 +100,11 @@ impl<N: Node> Snapshot<N> {
     /// Topological order: every node appears after all of its parents,
     /// ties broken by ascending id.
     pub fn topo_iter(&self) -> impl Iterator<Item = NodeId> {
-        let mut indegree: BTreeMap<NodeId, usize> =
-            self.nodes.keys().map(|&n| (n, self.parents[&n].len())).collect();
+        let mut indegree: BTreeMap<NodeId, usize> = self
+            .nodes
+            .keys()
+            .map(|&n| (n, self.parents[&n].len()))
+            .collect();
         let mut ready: BTreeSet<NodeId> = indegree
             .iter()
             .filter(|(_, &d)| d == 0)
@@ -172,7 +175,11 @@ impl<N: Node> Working<N> {
                 self.aggs.remove(&id);
                 self.dirty.remove(&id);
             }
-            Op::AddEdge { parent, child, edge } => {
+            Op::AddEdge {
+                parent,
+                child,
+                edge,
+            } => {
                 if !self.nodes.contains_key(&parent) {
                     return Err(CommitError::UnknownNode(parent));
                 }
@@ -244,7 +251,15 @@ impl<N: Node> Working<N> {
 
         let mut indegree: BTreeMap<NodeId, usize> = affected
             .iter()
-            .map(|&n| (n, self.children[&n].keys().filter(|c| affected.contains(c)).count()))
+            .map(|&n| {
+                (
+                    n,
+                    self.children[&n]
+                        .keys()
+                        .filter(|c| affected.contains(c))
+                        .count(),
+                )
+            })
             .collect();
         let mut ready: BTreeSet<NodeId> = indegree
             .iter()
@@ -293,21 +308,34 @@ mod tests {
         type Edge = u32;
         type Agg = u64;
         fn fold(&self, children: &[(&u32, &u64)]) -> u64 {
-            self.0 + children.iter().map(|(m, a)| u64::from(**m) * **a).sum::<u64>()
+            self.0
+                + children
+                    .iter()
+                    .map(|(m, a)| u64::from(**m) * **a)
+                    .sum::<u64>()
         }
     }
 
     fn add(id: u64) -> Op<P> {
-        Op::AddNode { id: NodeId(id), payload: P(id) }
+        Op::AddNode {
+            id: NodeId(id),
+            payload: P(id),
+        }
     }
 
     fn link(p: u64, c: u64) -> Op<P> {
-        Op::AddEdge { parent: NodeId(p), child: NodeId(c), edge: 1 }
+        Op::AddEdge {
+            parent: NodeId(p),
+            child: NodeId(c),
+            edge: 1,
+        }
     }
 
     #[test]
     fn apply_builds_nodes_and_edges() {
-        let (s, _) = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap();
+        let (s, _) = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2)])
+            .unwrap();
         assert_eq!(s.version, Version(1));
         assert_eq!(s.nodes.len(), 2);
         assert!(s.children[&NodeId(1)].contains_key(&NodeId(2)));
@@ -316,14 +344,20 @@ mod tests {
 
     #[test]
     fn duplicate_node_rejected() {
-        let err = Snapshot::<P>::empty().apply(vec![add(1), add(1)]).err().unwrap();
+        let err = Snapshot::<P>::empty()
+            .apply(vec![add(1), add(1)])
+            .err()
+            .unwrap();
         assert_eq!(err, CommitError::DuplicateNode(NodeId(1)));
     }
 
     #[test]
     fn unknown_node_rejected() {
         let err = Snapshot::<P>::empty()
-            .apply(vec![Op::UpdatePayload { id: NodeId(9), payload: P(0) }])
+            .apply(vec![Op::UpdatePayload {
+                id: NodeId(9),
+                payload: P(0),
+            }])
             .err()
             .unwrap();
         assert_eq!(err, CommitError::UnknownNode(NodeId(9)));
@@ -332,7 +366,12 @@ mod tests {
     #[test]
     fn remove_node_with_edges_rejected() {
         let err = Snapshot::empty()
-            .apply(vec![add(1), add(2), link(1, 2), Op::RemoveNode { id: NodeId(2) }])
+            .apply(vec![
+                add(1),
+                add(2),
+                link(1, 2),
+                Op::RemoveNode { id: NodeId(2) },
+            ])
             .err()
             .unwrap();
         assert_eq!(err, CommitError::NodeHasEdges(NodeId(2)));
@@ -344,7 +383,10 @@ mod tests {
             add(1),
             add(2),
             link(1, 2),
-            Op::RemoveEdge { parent: NodeId(1), child: NodeId(2) },
+            Op::RemoveEdge {
+                parent: NodeId(1),
+                child: NodeId(2),
+            },
             Op::RemoveNode { id: NodeId(2) },
         ];
         let (s, _) = Snapshot::empty().apply(ops).unwrap();
@@ -353,16 +395,28 @@ mod tests {
 
     #[test]
     fn duplicate_and_unknown_edges_rejected() {
-        let base = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap().0;
+        let base = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2)])
+            .unwrap()
+            .0;
         assert_eq!(
             base.apply(vec![link(1, 2)]).err().unwrap(),
-            CommitError::DuplicateEdge { parent: NodeId(1), child: NodeId(2) }
+            CommitError::DuplicateEdge {
+                parent: NodeId(1),
+                child: NodeId(2)
+            }
         );
         assert_eq!(
-            base.apply(vec![Op::RemoveEdge { parent: NodeId(2), child: NodeId(1) }])
-                .err()
-                .unwrap(),
-            CommitError::UnknownEdge { parent: NodeId(2), child: NodeId(1) }
+            base.apply(vec![Op::RemoveEdge {
+                parent: NodeId(2),
+                child: NodeId(1)
+            }])
+            .err()
+            .unwrap(),
+            CommitError::UnknownEdge {
+                parent: NodeId(2),
+                child: NodeId(1)
+            }
         );
     }
 
@@ -374,11 +428,17 @@ mod tests {
             .0;
         assert_eq!(
             base.apply(vec![link(3, 1)]).err().unwrap(),
-            CommitError::CycleDetected { parent: NodeId(3), child: NodeId(1) }
+            CommitError::CycleDetected {
+                parent: NodeId(3),
+                child: NodeId(1)
+            }
         );
         assert_eq!(
             base.apply(vec![link(1, 1)]).err().unwrap(),
-            CommitError::CycleDetected { parent: NodeId(1), child: NodeId(1) }
+            CommitError::CycleDetected {
+                parent: NodeId(1),
+                child: NodeId(1)
+            }
         );
     }
 
@@ -388,7 +448,9 @@ mod tests {
 
     #[test]
     fn new_nodes_get_aggregates() {
-        let (s, n) = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap();
+        let (s, n) = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2)])
+            .unwrap();
         assert_eq!(agg(&s, 2), 2);
         assert_eq!(agg(&s, 1), 1 + 2);
         assert_eq!(n, 2);
@@ -398,11 +460,23 @@ mod tests {
     fn diamond_folds_each_node_once() {
         // 1 -> 2 -> 4 and 1 -> 3 -> 4: updating 4 recomputes 4, 2, 3, 1.
         let base = Snapshot::empty()
-            .apply(vec![add(1), add(2), add(3), add(4), link(1, 2), link(1, 3), link(2, 4), link(3, 4)])
+            .apply(vec![
+                add(1),
+                add(2),
+                add(3),
+                add(4),
+                link(1, 2),
+                link(1, 3),
+                link(2, 4),
+                link(3, 4),
+            ])
             .unwrap()
             .0;
         let (s, n) = base
-            .apply(vec![Op::UpdatePayload { id: NodeId(4), payload: P(40) }])
+            .apply(vec![Op::UpdatePayload {
+                id: NodeId(4),
+                payload: P(40),
+            }])
             .unwrap();
         assert_eq!(n, 4);
         assert_eq!(agg(&s, 4), 40);
@@ -412,11 +486,17 @@ mod tests {
 
     #[test]
     fn unchanged_aggregate_cuts_propagation() {
-        let base = Snapshot::empty().apply(vec![add(1), add(2), link(1, 2)]).unwrap().0;
+        let base = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2)])
+            .unwrap()
+            .0;
         // Same payload value: node 2 is dirty and folds, but its aggregate
         // is unchanged, so node 1 must not fold.
         let (s, n) = base
-            .apply(vec![Op::UpdatePayload { id: NodeId(2), payload: P(2) }])
+            .apply(vec![Op::UpdatePayload {
+                id: NodeId(2),
+                payload: P(2),
+            }])
             .unwrap();
         assert_eq!(n, 1);
         assert_eq!(agg(&s, 1), 1 + 2);
@@ -429,7 +509,10 @@ mod tests {
             .unwrap()
             .0;
         let (_, n) = base
-            .apply(vec![Op::UpdatePayload { id: NodeId(3), payload: P(30) }])
+            .apply(vec![Op::UpdatePayload {
+                id: NodeId(3),
+                payload: P(30),
+            }])
             .unwrap();
         assert_eq!(n, 1);
     }
@@ -437,20 +520,36 @@ mod tests {
     #[test]
     fn read_api_exposes_state() {
         let (s, _) = Snapshot::empty()
-            .apply(vec![add(3), add(1), add(2), link(1, 2), link(1, 3), link(2, 3)])
+            .apply(vec![
+                add(3),
+                add(1),
+                add(2),
+                link(1, 2),
+                link(1, 3),
+                link(2, 3),
+            ])
             .unwrap();
         assert_eq!(s.version(), Version(1));
         assert!(s.contains(NodeId(2)) && !s.contains(NodeId(9)));
         assert_eq!(s.len(), 3);
         assert_eq!(s.payload(NodeId(3)), Some(&P(3)));
-        assert_eq!(s.nodes().collect::<Vec<_>>(), vec![NodeId(1), NodeId(2), NodeId(3)]);
+        assert_eq!(
+            s.nodes().collect::<Vec<_>>(),
+            vec![NodeId(1), NodeId(2), NodeId(3)]
+        );
         assert_eq!(
             s.children(NodeId(1)).map(|(c, _)| c).collect::<Vec<_>>(),
             vec![NodeId(2), NodeId(3)]
         );
         assert_eq!(s.children(NodeId(9)).count(), 0);
-        assert_eq!(s.topo_iter().collect::<Vec<_>>(), vec![NodeId(1), NodeId(2), NodeId(3)]);
-        assert_eq!(s.descendants(NodeId(1)).collect::<Vec<_>>(), vec![NodeId(2), NodeId(3)]);
+        assert_eq!(
+            s.topo_iter().collect::<Vec<_>>(),
+            vec![NodeId(1), NodeId(2), NodeId(3)]
+        );
+        assert_eq!(
+            s.descendants(NodeId(1)).collect::<Vec<_>>(),
+            vec![NodeId(2), NodeId(3)]
+        );
         assert_eq!(s.descendants(NodeId(3)).count(), 0);
     }
 }

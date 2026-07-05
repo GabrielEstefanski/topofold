@@ -29,7 +29,11 @@ mod tests {
         type Edge = u32;
         type Agg = u64;
         fn fold(&self, children: &[(&u32, &u64)]) -> u64 {
-            self.0 + children.iter().map(|(m, a)| u64::from(**m) * **a).sum::<u64>()
+            self.0
+                + children
+                    .iter()
+                    .map(|(m, a)| u64::from(**m) * **a)
+                    .sum::<u64>()
         }
     }
 

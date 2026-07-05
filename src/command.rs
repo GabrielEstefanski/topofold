@@ -14,7 +14,11 @@ pub enum Op<N: Node> {
     /// edges were removed first, possibly earlier in the same command.
     RemoveNode { id: NodeId },
     /// Connects `parent -> child`. Fails if it would create a cycle.
-    AddEdge { parent: NodeId, child: NodeId, edge: N::Edge },
+    AddEdge {
+        parent: NodeId,
+        child: NodeId,
+        edge: N::Edge,
+    },
     /// Disconnects `parent -> child`.
     RemoveEdge { parent: NodeId, child: NodeId },
     /// Replaces a node's payload and marks the node dirty.
@@ -28,11 +32,17 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AddNode { id, payload } => {
-                f.debug_struct("AddNode").field("id", id).field("payload", payload).finish()
-            }
+            Self::AddNode { id, payload } => f
+                .debug_struct("AddNode")
+                .field("id", id)
+                .field("payload", payload)
+                .finish(),
             Self::RemoveNode { id } => f.debug_struct("RemoveNode").field("id", id).finish(),
-            Self::AddEdge { parent, child, edge } => f
+            Self::AddEdge {
+                parent,
+                child,
+                edge,
+            } => f
                 .debug_struct("AddEdge")
                 .field("parent", parent)
                 .field("child", child)
