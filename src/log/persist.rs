@@ -128,11 +128,11 @@ where
     /// determinism reproduces the original state, receipts, and
     /// rejections. Cost is O(n) in log lines and the whole log is read
     /// into memory; bounding replay time is the caller's job (save a
-    /// snapshot, start a fresh log, [`Dag::from_snapshot`]) — but note
-    /// that call returns a plain [`Dag`], not a `PersistedDag`: this
-    /// version has no way to attach the resumed handle back onto a log,
-    /// so the caller must reintroduce persistence itself. Checkpointing
-    /// a `PersistedDag` straight onto a snapshot is future work.
+    /// snapshot, start a fresh log, [`Dag::from_snapshot`]): this call
+    /// returns a plain [`Dag`], not a `PersistedDag`. This version has
+    /// no way to attach the resumed handle back onto a log, so the
+    /// caller must reintroduce persistence itself. Checkpointing a
+    /// `PersistedDag` straight onto a snapshot is future work.
     ///
     /// A final newline-less fragment is a torn write: reported, truncated,
     /// never applied. An empty store is initialized with a header.

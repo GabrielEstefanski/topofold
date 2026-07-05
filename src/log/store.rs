@@ -21,9 +21,9 @@ pub(crate) struct Header {
 /// one writer per store; nothing here locks across processes.
 pub trait LogStore {
     /// Appends one complete line (caller includes the trailing newline);
-    /// durable when it returns. On `Err` without a process crash the
-    /// store is left as if the call never happened; torn prefixes may
-    /// only remain after a crash.
+    /// durable when it returns. On `Err` the store makes a best effort
+    /// to be left as if the call never happened; a torn prefix can
+    /// remain only after a crash, or if that rollback itself fails.
     fn append(&mut self, line: &[u8]) -> io::Result<()>;
     /// Reads the whole log from the start.
     fn read_all(&mut self) -> io::Result<Vec<u8>>;
