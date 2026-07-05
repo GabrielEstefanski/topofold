@@ -43,7 +43,7 @@ impl<N: Node> Snapshot<N> {
         let recomputed = w.propagate();
         Ok((
             Snapshot {
-                version: Version(self.version.0 + 1),
+                version: Version(self.version.0.checked_add(1).expect("version overflow")),
                 nodes: w.nodes,
                 children: w.children,
                 parents: w.parents,
