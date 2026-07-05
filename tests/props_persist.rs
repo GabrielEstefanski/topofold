@@ -145,4 +145,80 @@ proptest! {
             }
         }
     }
+
+    /// P3: truncating the log at any byte replays exactly the longest
+    /// prefix of complete lines; the fragment is reported, never applied.
+    #[test]
+    fn p3_any_truncation_replays_longest_prefix(
+        cmds in arb_command_seeds(),
+        cut in 0.0f64..1.0,
+    ) {
+        let (pd, _) = PersistedDag::<Part, _>::open(MemLog::new()).unwrap();
+        drive_persisted(&pd, &cmds);
+        let mut store = pd.into_store();
+        let bytes = store.read_all().unwrap();
+
+        let t = ((bytes.len() as f64) * cut) as usize;
+        let truncated = bytes[..t].to_vec();
+        let ends_clean = t == 0 || truncated.last() == Some(&b'\n');
+
+        let (pd2, report) = PersistedDag::<Part, _>::open(MemLog::from_bytes(truncated))
+            .expect("truncation can only produce a torn tail, never Corrupt");
+        prop_assert_eq!(report.torn_tail.is_some(), !ends_clean);
+
+        // Reference: replay of the complete lines within the cut.
+        let clean_len = bytes[..t]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        let (pd3, _) =
+            PersistedDag::<Part, _>::open(MemLog::from_bytes(bytes[..clean_len].to_vec()))
+                .unwrap();
+        assert_same_state(&pd2.snapshot(), &pd3.snapshot());
+    }
+
+    /// P6: header integrity. Terminated garbage is Corrupt, an unknown
+    /// version is UnsupportedFormat, extra fields are accepted, and a
+    /// newline-less first fragment resets to a fresh headered log.
+    #[test]
+    fn p6_header_integrity(
+        garbage in "[^\n]{0,60}",
+        version in 0u64..10,
+    ) {
+        // Version handling.
+        let hdr = format!("{{\"topofold_log\":{version}}}\n");
+        let res = PersistedDag::<Part, _>::open(MemLog::from_bytes(hdr.into_bytes()));
+        if version == 1 {
+            prop_assert!(res.is_ok());
+        } else {
+            match res {
+                Err(PersistError::UnsupportedFormat { found }) if found == version => {}
+                _ => prop_assert!(false, "expected UnsupportedFormat with matching version"),
+            }
+        }
+
+        // Terminated garbage: skip inputs that accidentally form a valid header.
+        let is_valid_header = serde_json::from_str::<serde_json::Value>(&garbage)
+            .ok()
+            .and_then(|v| v.get("topofold_log").and_then(|n| n.as_u64()))
+            .is_some();
+        prop_assume!(!is_valid_header);
+        let line = format!("{garbage}\n");
+        match PersistedDag::<Part, _>::open(MemLog::from_bytes(line.into_bytes())) {
+            Err(PersistError::Corrupt { line: 0 }) => {}
+            _ => prop_assert!(false, "expected Corrupt at line 0"),
+        }
+
+        // Extra fields with the known version are forward-compatible.
+        let extra = b"{\"topofold_log\":1,\"note\":\"x\"}\n".to_vec();
+        prop_assert!(PersistedDag::<Part, _>::open(MemLog::from_bytes(extra)).is_ok());
+
+        // Torn first fragment: tolerated, reset to a fresh headered log.
+        prop_assume!(!garbage.is_empty());
+        let (pd, report) =
+            PersistedDag::<Part, _>::open(MemLog::from_bytes(garbage.clone().into_bytes()))
+                .unwrap();
+        prop_assert!(report.torn_tail.is_some());
+        prop_assert!(pd.snapshot().is_empty());
+    }
 }
