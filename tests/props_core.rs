@@ -1,4 +1,5 @@
-//! Oracle, G1 (acyclicity) and G2 (determinism).
+//! Full-recompute oracle comparison, acyclicity, and determinism of
+//! committed state.
 
 mod common;
 
@@ -25,7 +26,7 @@ proptest! {
         }
     }
 
-    /// G1: no committed state contains a cycle. A cycle would make Kahn's
+    /// No committed state contains a cycle: a cycle would make Kahn's
     /// order shorter than the node count.
     #[test]
     fn g1_committed_state_is_always_acyclic(
@@ -44,7 +45,7 @@ proptest! {
         }
     }
 
-    /// G2: the same command sequence always produces the same state.
+    /// The same command sequence always produces the same state.
     #[test]
     fn g2_same_sequence_same_state(
         cmds in arb_command_seeds()

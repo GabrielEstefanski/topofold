@@ -59,8 +59,8 @@ pub fn arb_seed() -> impl Strategy<Value = OpSeed> {
     arb_seed_in(0, 8)
 }
 
-/// Commands of 1..5 ops each: multi-op commands are what make partial
-/// application observable, so G5's atomicity claim has teeth.
+/// Commands of 1..5 ops each, so partial application is observable when a
+/// command is rejected mid-batch.
 pub fn arb_command_seeds() -> impl Strategy<Value = Vec<Vec<OpSeed>>> {
     proptest::collection::vec(proptest::collection::vec(arb_seed(), 1..5), 1..25)
 }

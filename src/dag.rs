@@ -11,8 +11,8 @@ use crate::{Command, CommandId, CommitError, Node, Receipt, Snapshot, Version};
 /// immutable snapshots and never block behind commits; writers serialize.
 /// A panic while the writer lock is held (e.g. inside a user [`Node::fold`]
 /// called during [`Dag::commit`]) poisons that lock, so subsequent commits
-/// panic too (fail-stop by design); [`Dag::snapshot`] reads a separate lock
-/// and keeps serving the last published snapshot regardless.
+/// panic too; [`Dag::snapshot`] reads a separate lock and keeps serving the
+/// last published snapshot regardless.
 #[derive(Clone)]
 pub struct Dag<N: Node> {
     inner: Arc<Inner<N>>,
@@ -82,9 +82,9 @@ impl<N: Node> Dag<N> {
             recomputed,
             deduplicated: false,
         };
-        // Pointer swap happens before the log append below; a panic between
-        // the two is fail-stop via lock poisoning, so no torn state (a
-        // published snapshot with no matching log entry) is ever observable.
+        // Pointer swap happens before the log append; a panic between the
+        // two is fail-stop via lock poisoning, so no torn state is ever
+        // observable.
         *self.inner.current.write().unwrap() = Arc::new(next);
         log.applied.insert(id, receipt.clone());
         Ok(receipt)
@@ -93,9 +93,9 @@ impl<N: Node> Dag<N> {
     /// Drops applied-log entries whose commit produced a version older
     /// than `before`, shrinking the deduplication window.
     ///
-    /// A pruned command id resubmitted later is treated as a new command;
-    /// its stale `expected_version` then fails with `Conflict` instead of
-    /// reapplying, so pruning degrades ergonomics, never safety.
+    /// A pruned command id resubmitted later is treated as a new command,
+    /// so its stale `expected_version` fails with `Conflict` instead of
+    /// being deduplicated.
     pub fn prune_applied(&self, before: Version) {
         let mut log = self.inner.writer.lock().unwrap();
         log.applied.retain(|_, r| r.version >= before);

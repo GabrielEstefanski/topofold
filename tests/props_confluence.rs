@@ -1,6 +1,6 @@
-//! G7: independent command groups converge regardless of interleaving,
-//! with conflicts resolved by the documented retry pattern (same
-//! CommandId, refreshed expected_version).
+//! Independent command groups converge regardless of interleaving, with
+//! conflicts resolved by retrying under the same CommandId with a
+//! refreshed expected_version.
 
 mod common;
 
@@ -9,8 +9,8 @@ use proptest::prelude::*;
 use topofold::*;
 
 /// First attempt deliberately uses a stale version so the Conflict/retry
-/// path is exercised; retries keep the same CommandId. Bounded so a
-/// regression that keeps conflicting fails loudly instead of hanging CI.
+/// path is exercised; retries keep the same CommandId and stop after 8
+/// attempts, panicking if still conflicting.
 fn submit_retrying(dag: &Dag<Part>, id: CommandId, op: Op<Part>) {
     let stale = Version(dag.snapshot().version().0.saturating_sub(1));
     let mut result = dag.commit(Command {
@@ -71,7 +71,7 @@ fn run_interleaved(a: &[OpSeed], b: &[OpSeed], a_first: bool) -> Dag<Part> {
 }
 
 proptest! {
-    /// G7: two independent groups (disjoint id partitions, so no op in one
+    /// Two independent groups (disjoint id partitions, so no op in one
     /// can change the outcome of the other) reach the same final state in
     /// either interleaving order.
     #[test]

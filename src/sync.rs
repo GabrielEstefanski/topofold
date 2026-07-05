@@ -1,5 +1,5 @@
 //! std vs loom synchronization primitives. The loom variants are only
-//! compiled under `RUSTFLAGS="--cfg loom"` (the dedicated CI job).
+//! compiled under `RUSTFLAGS="--cfg loom"`.
 
 #[cfg(loom)]
 pub(crate) use loom::sync::{Arc, Mutex, RwLock};

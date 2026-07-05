@@ -1,5 +1,5 @@
-//! G3 (at-most-once folds), G4 (idempotent resubmission), G5 (conflicts
-//! and invalid ops never touch state).
+//! Fold call counting per commit, idempotent command resubmission, and
+//! atomicity of rejected commits.
 
 mod common;
 
@@ -71,11 +71,10 @@ fn to_counting_ops(seeds: &[OpSeed], log: &Arc<Mutex<Vec<u64>>>) -> Vec<Op<Count
 }
 
 proptest! {
-    /// G3: per commit, each node folds at most once, the receipt's
+    /// Per commit, each node folds at most once, the receipt's
     /// `recomputed` equals the real call count, and failed commits run
-    /// zero folds — a rejected multi-op command asserting zero folds is
-    /// exactly the strengthened G5/G3 point: partial application is never
-    /// observable, even when only the last op in the batch fails.
+    /// zero folds, including when only the last op in a multi-op batch
+    /// fails.
     #[test]
     fn g3_fold_at_most_once_per_commit(
         cmds in arb_command_seeds()
@@ -101,7 +100,7 @@ proptest! {
         }
     }
 
-    /// G4: immediately resubmitting every applied command (same id, same
+    /// Immediately resubmitting every applied command (same id, same
     /// expected_version) yields the original receipt flagged as
     /// deduplicated, and the final state matches a clean run.
     #[test]
@@ -130,8 +129,8 @@ proptest! {
         assert_same_state(&clean.snapshot(), &noisy.snapshot());
     }
 
-    /// G5: a conflicting or invalid commit returns the untouched snapshot,
-    /// proven by pointer identity.
+    /// A conflicting or invalid commit returns the untouched snapshot,
+    /// verified by pointer identity.
     #[test]
     fn g5_rejected_commits_leave_state_untouched(
         cmds in arb_command_seeds()
