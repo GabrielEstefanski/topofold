@@ -37,6 +37,40 @@ fn command_round_trips_through_json() {
 }
 
 #[test]
+fn ops_are_externally_tagged() {
+    let op: Op<Part> = Op::AddNode {
+        id: NodeId(1),
+        payload: Part { unit_cost: 10 },
+    };
+    assert_eq!(
+        serde_json::to_string(&op).unwrap(),
+        "{\"AddNode\":{\"id\":1,\"payload\":{\"unit_cost\":10}}}"
+    );
+    let edge: Op<Part> = Op::AddEdge {
+        parent: NodeId(1),
+        child: NodeId(2),
+        edge: 3,
+    };
+    assert_eq!(
+        serde_json::to_string(&edge).unwrap(),
+        "{\"AddEdge\":{\"parent\":1,\"child\":2,\"edge\":3}}"
+    );
+}
+
+#[test]
+fn receipt_field_names_are_stable() {
+    let r = Receipt {
+        version: Version(4),
+        recomputed: 2,
+        deduplicated: true,
+    };
+    assert_eq!(
+        serde_json::to_string(&r).unwrap(),
+        "{\"version\":4,\"recomputed\":2,\"deduplicated\":true}"
+    );
+}
+
+#[test]
 fn receipt_round_trips_through_json() {
     let r = Receipt {
         version: Version(4),
