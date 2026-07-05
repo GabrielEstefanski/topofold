@@ -1,5 +1,10 @@
 # topofold
 
+[![ci](https://github.com/GabrielEstefanski/topofold/actions/workflows/ci.yml/badge.svg)](https://github.com/GabrielEstefanski/topofold/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/topofold.svg)](https://crates.io/crates/topofold)
+[![docs.rs](https://img.shields.io/docsrs/topofold)](https://docs.rs/topofold)
+[![license](https://img.shields.io/crates/l/topofold.svg)](#license)
+
 Incremental fold propagation over a DAG, with optimistic concurrent
 editing and idempotent, retry-safe commands. Small by design: no unsafe
 code, no runtime dependencies.
