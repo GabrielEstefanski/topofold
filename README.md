@@ -14,6 +14,38 @@ fold over the node's payload and its children. Commits are versioned
 command batches: stale versions are rejected, replayed commands are
 deduplicated, and every state transition is atomic.
 
+## Quick start
+
+```rust
+use topofold::*;
+
+#[derive(Clone)]
+struct Cost(u64);
+
+impl Node for Cost {
+    type Edge = u32; // multiplicity
+    type Agg = u64;  // rolled-up cost
+    fn fold(&self, children: &[(&u32, &u64)]) -> u64 {
+        self.0 + children.iter().map(|(m, a)| u64::from(**m) * **a).sum::<u64>()
+    }
+}
+
+let dag = Dag::new();
+dag.commit(Command {
+    id: CommandId(1),
+    expected_version: Version(0),
+    ops: vec![
+        Op::AddNode { id: NodeId(1), payload: Cost(10) },
+        Op::AddNode { id: NodeId(2), payload: Cost(3) },
+        Op::AddEdge { parent: NodeId(1), child: NodeId(2), edge: 2 },
+    ],
+}).unwrap();
+
+assert_eq!(dag.snapshot().agg(NodeId(1)), Some(&16)); // 10 + 2 * 3
+```
+
+The same snippet is the crate-level doctest, so CI compiles and runs it.
+
 ## Guarantees
 
 Every guarantee is an executable property. CI runs all of them on every
@@ -36,9 +68,11 @@ recomputation from scratch (`tests/props_core.rs`).
 
 Each example is a small instance of the generic trait:
 
-    cargo run --example bom_explosion   # multi-level quantity rollup
-    cargo run --example feature_flags   # effective-flag cascade, conflict detection
-    cargo run --example critical_path   # slowest-chain rollup
+```sh
+cargo run --example bom_explosion   # multi-level quantity rollup
+cargo run --example feature_flags   # effective-flag cascade, conflict detection
+cargo run --example critical_path   # slowest-chain rollup
+```
 
 ## Non-goals (v1)
 

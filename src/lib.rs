@@ -5,6 +5,36 @@
 //! (acyclicity, deterministic order, at-most-once folds, idempotency,
 //! conflict detection, read isolation, confluence) is an executable
 //! property; see the repository README for the proof table.
+//!
+//! # Example
+//!
+//! ```
+//! use topofold::*;
+//!
+//! #[derive(Clone)]
+//! struct Cost(u64);
+//!
+//! impl Node for Cost {
+//!     type Edge = u32; // multiplicity
+//!     type Agg = u64;  // rolled-up cost
+//!     fn fold(&self, children: &[(&u32, &u64)]) -> u64 {
+//!         self.0 + children.iter().map(|(m, a)| u64::from(**m) * **a).sum::<u64>()
+//!     }
+//! }
+//!
+//! let dag = Dag::new();
+//! dag.commit(Command {
+//!     id: CommandId(1),
+//!     expected_version: Version(0),
+//!     ops: vec![
+//!         Op::AddNode { id: NodeId(1), payload: Cost(10) },
+//!         Op::AddNode { id: NodeId(2), payload: Cost(3) },
+//!         Op::AddEdge { parent: NodeId(1), child: NodeId(2), edge: 2 },
+//!     ],
+//! }).unwrap();
+//!
+//! assert_eq!(dag.snapshot().agg(NodeId(1)), Some(&16)); // 10 + 2 * 3
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
