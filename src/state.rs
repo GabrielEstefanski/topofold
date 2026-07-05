@@ -558,4 +558,59 @@ mod tests {
         );
         assert_eq!(s.descendants(NodeId(3)).count(), 0);
     }
+
+    #[derive(Clone, Debug)]
+    struct OrderProbe(u64);
+
+    impl Node for OrderProbe {
+        type Edge = ();
+        type Agg = Vec<u64>;
+        fn fold(&self, children: &[(&(), &Vec<u64>)]) -> Vec<u64> {
+            let mut out: Vec<u64> = children
+                .iter()
+                .flat_map(|(_, a)| a.iter().copied())
+                .collect();
+            out.push(self.0);
+            out
+        }
+    }
+
+    #[test]
+    fn fold_receives_children_in_ascending_id_order() {
+        let ops = vec![
+            Op::AddNode {
+                id: NodeId(10),
+                payload: OrderProbe(10),
+            },
+            Op::AddNode {
+                id: NodeId(3),
+                payload: OrderProbe(3),
+            },
+            Op::AddNode {
+                id: NodeId(7),
+                payload: OrderProbe(7),
+            },
+            Op::AddNode {
+                id: NodeId(1),
+                payload: OrderProbe(1),
+            },
+            Op::AddEdge {
+                parent: NodeId(10),
+                child: NodeId(7),
+                edge: (),
+            },
+            Op::AddEdge {
+                parent: NodeId(10),
+                child: NodeId(1),
+                edge: (),
+            },
+            Op::AddEdge {
+                parent: NodeId(10),
+                child: NodeId(3),
+                edge: (),
+            },
+        ];
+        let (s, _) = Snapshot::empty().apply(ops).unwrap();
+        assert_eq!(s.agg(NodeId(10)), Some(&vec![1, 3, 7, 10]));
+    }
 }
