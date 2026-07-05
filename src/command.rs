@@ -6,6 +6,14 @@ use crate::{CommandId, Node, NodeId, Version};
 
 /// One mutation. Ops apply in order against the working state, so later
 /// ops may reference nodes created earlier in the same command.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "N: serde::Serialize, N::Edge: serde::Serialize",
+        deserialize = "N: serde::de::DeserializeOwned, N::Edge: serde::de::DeserializeOwned"
+    ))
+)]
 #[derive(Clone)]
 pub enum Op<N: Node> {
     /// Inserts a new node. The id is client-supplied.
@@ -88,6 +96,14 @@ where
 /// `id` is an idempotency key: resubmitting an applied command returns the
 /// original [`Receipt`] without reapplying. The client must ensure one id
 /// always denotes the same semantic command.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "N: serde::Serialize, N::Edge: serde::Serialize",
+        deserialize = "N: serde::de::DeserializeOwned, N::Edge: serde::de::DeserializeOwned"
+    ))
+)]
 #[derive(Clone)]
 pub struct Command<N: Node> {
     /// Idempotency key; see the struct docs.
@@ -113,6 +129,7 @@ where
 }
 
 /// Proof of an applied command.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     /// Version produced by the commit.

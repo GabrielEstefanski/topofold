@@ -6,6 +6,10 @@
 //! conflict detection, read isolation, confluence) is an executable
 //! property; see the repository README for the proof table.
 //!
+//! Persistence is opt-in: the `serde` feature adds serialization for the
+//! public types, and the `persist` feature adds a write-ahead command log
+//! with deterministic replay (see [`log`]).
+//!
 //! # Example
 //!
 //! ```
@@ -46,6 +50,9 @@ mod id;
 mod node;
 mod state;
 mod sync;
+
+#[cfg(feature = "persist")]
+pub mod log;
 
 pub use command::{Command, Op, Receipt};
 pub use dag::Dag;
