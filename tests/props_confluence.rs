@@ -9,7 +9,8 @@ use proptest::prelude::*;
 use topofold::*;
 
 /// First attempt deliberately uses a stale version so the Conflict/retry
-/// path is exercised; retries keep the same CommandId.
+/// path is exercised; retries keep the same CommandId. Bounded so a
+/// regression that keeps conflicting fails loudly instead of hanging CI.
 fn submit_retrying(dag: &Dag<Part>, id: CommandId, op: Op<Part>) {
     let stale = Version(dag.snapshot().version().0.saturating_sub(1));
     let mut result = dag.commit(Command {
@@ -17,15 +18,19 @@ fn submit_retrying(dag: &Dag<Part>, id: CommandId, op: Op<Part>) {
         expected_version: stale,
         ops: vec![op.clone()],
     });
-    while let Err(CommitError::Conflict { current }) = result {
-        result = dag.commit(Command {
-            id,
-            expected_version: current,
-            ops: vec![op.clone()],
-        });
+    for _ in 0..8 {
+        match result {
+            Err(CommitError::Conflict { current }) => {
+                result = dag.commit(Command {
+                    id,
+                    expected_version: current,
+                    ops: vec![op.clone()],
+                });
+            }
+            _ => return,
+        }
     }
-    // Non-conflict rejections (unknown node, cycle, ...) are expected for
-    // generated seeds and leave no trace; nothing to do.
+    panic!("commit {id:?} still conflicting after 8 retries");
 }
 
 /// Interleaves group A and group B alternately, in the given group order.
