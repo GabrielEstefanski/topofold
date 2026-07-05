@@ -11,15 +11,15 @@ proptest! {
     /// recomputation from scratch.
     #[test]
     fn oracle_incremental_equals_full_recompute(
-        seeds in proptest::collection::vec(arb_seed(), 1..40)
+        cmds in arb_command_seeds()
     ) {
         let dag = Dag::<Part>::new();
-        for (i, seed) in seeds.iter().enumerate() {
+        for (i, seeds) in cmds.iter().enumerate() {
             let v = dag.snapshot().version();
             let _ = dag.commit(Command {
                 id: CommandId(i as u128),
                 expected_version: v,
-                ops: vec![to_op(seed)],
+                ops: to_ops(seeds),
             });
             assert_matches_oracle(&dag.snapshot());
         }
@@ -29,15 +29,15 @@ proptest! {
     /// order shorter than the node count.
     #[test]
     fn g1_committed_state_is_always_acyclic(
-        seeds in proptest::collection::vec(arb_seed(), 1..40)
+        cmds in arb_command_seeds()
     ) {
         let dag = Dag::<Part>::new();
-        for (i, seed) in seeds.iter().enumerate() {
+        for (i, seeds) in cmds.iter().enumerate() {
             let v = dag.snapshot().version();
             let _ = dag.commit(Command {
                 id: CommandId(i as u128),
                 expected_version: v,
-                ops: vec![to_op(seed)],
+                ops: to_ops(seeds),
             });
             let s = dag.snapshot();
             prop_assert_eq!(s.topo_iter().count(), s.len());
@@ -47,12 +47,12 @@ proptest! {
     /// G2: the same command sequence always produces the same state.
     #[test]
     fn g2_same_sequence_same_state(
-        seeds in proptest::collection::vec(arb_seed(), 1..40)
+        cmds in arb_command_seeds()
     ) {
         let a = Dag::<Part>::new();
         let b = Dag::<Part>::new();
-        drive(&a, &seeds, 0);
-        drive(&b, &seeds, 0);
+        drive(&a, &cmds, 0);
+        drive(&b, &cmds, 0);
         assert_same_state(&a.snapshot(), &b.snapshot());
     }
 }

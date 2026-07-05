@@ -66,22 +66,28 @@ fn to_counting_op(seed: &OpSeed, log: &Arc<Mutex<Vec<u64>>>) -> Op<CountingPart>
     }
 }
 
+fn to_counting_ops(seeds: &[OpSeed], log: &Arc<Mutex<Vec<u64>>>) -> Vec<Op<CountingPart>> {
+    seeds.iter().map(|s| to_counting_op(s, log)).collect()
+}
+
 proptest! {
     /// G3: per commit, each node folds at most once, the receipt's
     /// `recomputed` equals the real call count, and failed commits run
-    /// zero folds.
+    /// zero folds — a rejected multi-op command asserting zero folds is
+    /// exactly the strengthened G5/G3 point: partial application is never
+    /// observable, even when only the last op in the batch fails.
     #[test]
     fn g3_fold_at_most_once_per_commit(
-        seeds in proptest::collection::vec(arb_seed(), 1..40)
+        cmds in arb_command_seeds()
     ) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let dag = Dag::<CountingPart>::new();
-        for (i, seed) in seeds.iter().enumerate() {
+        for (i, seeds) in cmds.iter().enumerate() {
             let v = dag.snapshot().version();
             let result = dag.commit(Command {
                 id: CommandId(i as u128),
                 expected_version: v,
-                ops: vec![to_counting_op(seed, &log)],
+                ops: to_counting_ops(seeds, &log),
             });
             let calls: Vec<u64> = std::mem::take(&mut *log.lock().unwrap());
             match result {
@@ -100,18 +106,18 @@ proptest! {
     /// deduplicated, and the final state matches a clean run.
     #[test]
     fn g4_resubmission_is_idempotent(
-        seeds in proptest::collection::vec(arb_seed(), 1..30)
+        cmds in arb_command_seeds()
     ) {
         let clean = Dag::<Part>::new();
-        drive(&clean, &seeds, 0);
+        drive(&clean, &cmds, 0);
 
         let noisy = Dag::<Part>::new();
-        for (i, seed) in seeds.iter().enumerate() {
+        for (i, seeds) in cmds.iter().enumerate() {
             let v = noisy.snapshot().version();
             let make = || Command {
                 id: CommandId(i as u128),
                 expected_version: v,
-                ops: vec![to_op(seed)],
+                ops: to_ops(seeds),
             };
             let first = noisy.commit(make());
             let second = noisy.commit(make());
@@ -128,16 +134,16 @@ proptest! {
     /// proven by pointer identity.
     #[test]
     fn g5_rejected_commits_leave_state_untouched(
-        seeds in proptest::collection::vec(arb_seed(), 1..30)
+        cmds in arb_command_seeds()
     ) {
         let dag = Dag::<Part>::new();
-        drive(&dag, &seeds, 0);
+        drive(&dag, &cmds, 0);
         let before = dag.snapshot();
 
         let stale = dag.commit(Command {
             id: CommandId(1_000_000),
             expected_version: Version(before.version().0 + 1),
-            ops: vec![to_op(&seeds[0])],
+            ops: to_ops(&cmds[0]),
         });
         prop_assert_eq!(stale, Err(CommitError::Conflict { current: before.version() }));
         prop_assert!(Arc::ptr_eq(&before, &dag.snapshot()));

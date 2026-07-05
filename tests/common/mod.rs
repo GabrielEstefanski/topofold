@@ -59,6 +59,16 @@ pub fn arb_seed() -> impl Strategy<Value = OpSeed> {
     arb_seed_in(0, 8)
 }
 
+/// Commands of 1..5 ops each: multi-op commands are what make partial
+/// application observable, so G5's atomicity claim has teeth.
+pub fn arb_command_seeds() -> impl Strategy<Value = Vec<Vec<OpSeed>>> {
+    proptest::collection::vec(proptest::collection::vec(arb_seed(), 1..5), 1..25)
+}
+
+pub fn to_ops(seeds: &[OpSeed]) -> Vec<Op<Part>> {
+    seeds.iter().map(to_op).collect()
+}
+
 pub fn to_op(seed: &OpSeed) -> Op<Part> {
     match *seed {
         OpSeed::Add { id, cost } => Op::AddNode {
@@ -86,15 +96,15 @@ pub fn to_op(seed: &OpSeed) -> Op<Part> {
     }
 }
 
-/// Submits one command per seed at the current version. Rejections are
-/// expected and ignored.
-pub fn drive(dag: &Dag<Part>, seeds: &[OpSeed], id_base: u128) {
-    for (i, seed) in seeds.iter().enumerate() {
+/// Submits one command per inner `Vec` at the current version. Rejections
+/// are expected and ignored.
+pub fn drive(dag: &Dag<Part>, commands: &[Vec<OpSeed>], id_base: u128) {
+    for (i, seeds) in commands.iter().enumerate() {
         let v = dag.snapshot().version();
         let _ = dag.commit(Command {
             id: CommandId(id_base + i as u128),
             expected_version: v,
-            ops: vec![to_op(seed)],
+            ops: to_ops(seeds),
         });
     }
 }
