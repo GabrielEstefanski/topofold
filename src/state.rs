@@ -36,10 +36,15 @@ impl<N: Node> Snapshot<N> {
             parents: self.parents.clone(),
             aggs: self.aggs.clone(),
             dirty: BTreeSet::new(),
+            unchecked: Vec::new(),
         };
         for op in ops {
-            w.apply_op(op)?;
+            if let Err(e) = w.apply_op(op) {
+                w.check_cycles()?;
+                return Err(e);
+            }
         }
+        w.check_cycles()?;
         let recomputed = w.propagate();
         Ok((
             Snapshot {
@@ -159,6 +164,7 @@ struct Working<N: Node> {
     parents: BTreeMap<NodeId, BTreeSet<NodeId>>,
     aggs: BTreeMap<NodeId, N::Agg>,
     dirty: BTreeSet<NodeId>,
+    unchecked: Vec<(NodeId, NodeId)>,
 }
 
 impl<N: Node> Working<N> {
@@ -200,14 +206,16 @@ impl<N: Node> Working<N> {
                 if self.children[&parent].contains_key(&child) {
                     return Err(CommitError::DuplicateEdge { parent, child });
                 }
-                if parent == child || self.reaches(child, parent) {
+                if parent == child {
                     return Err(CommitError::CycleDetected { parent, child });
                 }
+                self.unchecked.push((parent, child));
                 self.children.get_mut(&parent).unwrap().insert(child, edge);
                 self.parents.get_mut(&child).unwrap().insert(parent);
                 self.dirty.insert(parent);
             }
             Op::RemoveEdge { parent, child } => {
+                self.check_cycles()?;
                 let had = self
                     .children
                     .get_mut(&parent)
@@ -229,16 +237,56 @@ impl<N: Node> Working<N> {
         Ok(())
     }
 
-    fn reaches(&self, from: NodeId, target: NodeId) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![from];
-        while let Some(n) = stack.pop() {
-            if n == target {
-                return true;
+    /// Fails with the first unchecked edge that closed a cycle. Runs before
+    /// anything that could hide it: a removed edge, or a later error.
+    fn check_cycles(&mut self) -> Result<(), CommitError> {
+        let added = std::mem::take(&mut self.unchecked);
+        if !self.has_cycle(&added, &BTreeSet::new()) {
+            return Ok(());
+        }
+        let (mut first, mut last) = (0, added.len() - 1);
+        while first < last {
+            let middle = (first + last) / 2;
+            let (present, absent) = added.split_at(middle + 1);
+            if self.has_cycle(present, &absent.iter().copied().collect()) {
+                last = middle;
+            } else {
+                first = middle + 1;
             }
-            for &c in self.children[&n].keys() {
-                if seen.insert(c) {
-                    stack.push(c);
+        }
+        let (parent, child) = added[first];
+        Err(CommitError::CycleDetected { parent, child })
+    }
+
+    /// Whether an `added` edge is on a cycle, leaving out the `absent` ones.
+    fn has_cycle(&self, added: &[(NodeId, NodeId)], absent: &BTreeSet<(NodeId, NodeId)>) -> bool {
+        enum Step {
+            Enter(NodeId),
+            Leave(NodeId),
+        }
+        let mut on_path = BTreeMap::new();
+        let mut stack = Vec::new();
+        for &(_, child) in added {
+            stack.push(Step::Enter(child));
+            while let Some(step) = stack.pop() {
+                match step {
+                    Step::Leave(n) => {
+                        on_path.insert(n, false);
+                    }
+                    Step::Enter(n) => match on_path.get(&n) {
+                        Some(true) => return true,
+                        Some(false) => {}
+                        None => {
+                            on_path.insert(n, true);
+                            stack.push(Step::Leave(n));
+                            stack.extend(
+                                self.children[&n]
+                                    .keys()
+                                    .filter(|&&c| absent.is_empty() || !absent.contains(&(n, c)))
+                                    .map(|&c| Step::Enter(c)),
+                            );
+                        }
+                    },
                 }
             }
         }
@@ -331,6 +379,13 @@ mod tests {
         Op::AddNode {
             id: NodeId(id),
             payload: P(id),
+        }
+    }
+
+    fn unlink(p: u64, c: u64) -> Op<P> {
+        Op::RemoveEdge {
+            parent: NodeId(p),
+            child: NodeId(c),
         }
     }
 
@@ -451,6 +506,82 @@ mod tests {
                 child: NodeId(1)
             }
         );
+    }
+
+    fn layered() -> (Vec<Op<P>>, Vec<(u64, u64)>) {
+        let edges = (400..4000)
+            .flat_map(|n| (0..3).map(move |k| (n, (n / 400 - 1) * 400 + (n * 7 + k * 131) % 400)))
+            .collect();
+        ((0..4000).map(add).collect(), edges)
+    }
+
+    fn time_to_apply(nodes: &[Op<P>], edges: &[(u64, u64)]) -> std::time::Duration {
+        let mut ops = nodes.to_vec();
+        ops.extend(edges.iter().map(|&(p, c)| link(p, c)));
+        let started = std::time::Instant::now();
+        let _ = Snapshot::empty().apply(ops);
+        started.elapsed()
+    }
+
+    #[test]
+    fn the_order_of_edges_does_not_decide_the_cost_of_a_batch() {
+        let (nodes, children_first) = layered();
+        let parents_first: Vec<_> = children_first.iter().rev().copied().collect();
+        let fast = time_to_apply(&nodes, &parents_first);
+        let slow = time_to_apply(&nodes, &children_first);
+        assert!(slow < fast * 5, "{slow:?} against {fast:?}");
+    }
+
+    #[test]
+    fn rejecting_a_batch_costs_about_as_much_as_accepting_it() {
+        let (nodes, mut edges) = layered();
+        let accepted = time_to_apply(&nodes, &edges);
+        edges.push((0, 3999));
+        let rejected = time_to_apply(&nodes, &edges);
+        assert!(
+            rejected < accepted * 10,
+            "{rejected:?} against {accepted:?}"
+        );
+    }
+
+    #[test]
+    fn a_cycle_is_reported_even_if_the_batch_breaks_it_later() {
+        let ops = vec![
+            add(1),
+            add(2),
+            add(3),
+            link(1, 2),
+            link(2, 1),
+            link(2, 3),
+            unlink(1, 2),
+        ];
+        assert_eq!(
+            Snapshot::empty().apply(ops).err().unwrap(),
+            CommitError::CycleDetected {
+                parent: NodeId(2),
+                child: NodeId(1)
+            }
+        );
+    }
+
+    #[test]
+    fn a_cycle_is_reported_before_a_later_error() {
+        let ops = vec![add(1), add(2), link(1, 2), link(2, 1), add(1)];
+        assert_eq!(
+            Snapshot::empty().apply(ops).err().unwrap(),
+            CommitError::CycleDetected {
+                parent: NodeId(2),
+                child: NodeId(1)
+            }
+        );
+    }
+
+    #[test]
+    fn an_edge_can_be_reversed_in_one_batch() {
+        let (s, _) = Snapshot::empty()
+            .apply(vec![add(1), add(2), link(1, 2), unlink(1, 2), link(2, 1)])
+            .unwrap();
+        assert_eq!(s.children(NodeId(2)).count(), 1);
     }
 
     fn agg(s: &Snapshot<P>, id: u64) -> u64 {
